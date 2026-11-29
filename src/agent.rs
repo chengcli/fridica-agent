@@ -69,6 +69,7 @@ enum Command {
 /// A handle to one backend session, started lazily by the first turn and kept
 /// for later turns until it fails, idles out or is closed.
 pub struct Agent {
+    appointment: Option<crate::Appointment>,
     commands: mpsc::Sender<Command>,
     control: watch::Sender<Control>,
     alive: Arc<AtomicBool>,
@@ -82,6 +83,19 @@ impl Agent {
         launcher: Arc<dyn Launcher>,
         ids: Arc<dyn SessionIds>,
         recorder: Arc<dyn Recorder>,
+    ) -> Result<Self, Error> {
+        Self::new_for_appointment(spec, options, launcher, ids, recorder, None)
+    }
+
+    /// Bind a fresh handle to one host-issued thread appointment. Persist the returned
+    /// session reference verbatim to resume that same appointment after a restart.
+    pub fn new_for_appointment(
+        spec: Spec,
+        options: Options,
+        launcher: Arc<dyn Launcher>,
+        ids: Arc<dyn SessionIds>,
+        recorder: Arc<dyn Recorder>,
+        appointment: Option<crate::Appointment>,
     ) -> Result<Self, Error> {
         if [
             spec.job_timeout,
@@ -130,6 +144,7 @@ impl Agent {
             receiver,
         ));
         Ok(Self {
+            appointment,
             commands,
             control,
             alive,
@@ -146,8 +161,11 @@ impl Agent {
     }
     /// Run one turn. Only one turn runs at a time; a second is refused with
     /// `backend_busy`. Dropping the future cancels the turn.
-    pub fn run(&self, turn: Turn) -> BoxFuture<'_, Result<Reply, Error>> {
+    pub fn run(&self, mut turn: Turn) -> BoxFuture<'_, Result<Reply, Error>> {
         Box::pin(async move {
+            for id in [&mut turn.resume, &mut turn.fork_from] {
+                *id = crate::role::unwrap_session(self.appointment.as_ref(), id)?;
+            }
             if self
                 .busy
                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -165,9 +183,17 @@ impl Agent {
                 self.busy.store(false, Ordering::SeqCst);
                 return Err(failure(Failure::Execution, "backend_owner_unavailable", ""));
             }
-            receive
+            let mut result = receive
                 .await
-                .unwrap_or_else(|_| Err(failure(Failure::Execution, "backend_owner_stopped", "")))
+                .unwrap_or_else(|_| Err(failure(Failure::Execution, "backend_owner_stopped", "")));
+            let id = match &mut result {
+                Ok(reply) => &mut reply.backend_session_id,
+                Err(error) => &mut error.backend_session_id,
+            };
+            if let Some(appointment) = &self.appointment {
+                *id = appointment.session(id);
+            }
+            result
         })
     }
     /// Interrupt the current turn, if any; the session stays usable.
