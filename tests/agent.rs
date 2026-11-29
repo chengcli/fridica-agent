@@ -408,6 +408,7 @@ async fn a_codex_fork_calls_thread_fork_and_reports_the_new_thread() {
     let fork = sent.iter().find(|m| m["method"] == "thread/fork").unwrap();
     assert_eq!(fork["params"]["threadId"], "thread-src");
     assert_eq!(fork["params"]["cwd"], "/work");
+    assert_eq!(fork["params"]["excludeTurns"], true);
     assert!(!sent
         .iter()
         .any(|m| m["method"] == "thread/start" || m["method"] == "thread/resume"));
@@ -450,6 +451,59 @@ async fn a_fork_whose_source_is_gone_fails_instead_of_starting_fresh() {
         (error.kind, error.code.as_str()),
         (Failure::Refusal, "fork_with_resume")
     );
+    agent.close().await.unwrap();
+}
+
+/// A Codex resume asks for the thread without its turns: only the id is used,
+/// and a long conversation would not fit on one line.
+#[tokio::test]
+async fn a_codex_resume_continues_the_thread_without_its_history() {
+    let script: Script = Arc::new(|m| {
+        let id = m["id"].clone();
+        match m["method"].as_str() {
+            Some("initialize") => vec![json!({"id":id,"result":{}})],
+            Some("thread/resume") => vec![json!({"id":id,"result":{"thread":{"id":"thread-1"}}})],
+            Some("turn/start") => vec![
+                json!({"id":id,"result":{"turn":{"id":"turn-1"}}}),
+                json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","text":"{\"ok\":true}"}}}),
+                json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}),
+            ],
+            _ => vec![],
+        }
+    });
+    let launch = Arc::new(Launch {
+        script,
+        commands: Mutex::new(vec![]),
+    });
+    let log = Arc::new(Log::default());
+    let agent = Agent::new(
+        spec(Backend::Codex),
+        Options::default(),
+        launch.clone(),
+        Arc::new(Ids),
+        log.clone(),
+    )
+    .unwrap();
+    let approver = Arc::new(Decide(ApprovalDecision::Deny, Mutex::new(vec![])));
+    let mut t = turn("Continue.", approver, Some(json_answer()));
+    t.resume = "thread-1".into();
+    let reply = agent.run(t).await.unwrap();
+    assert_eq!(reply.backend_session_id, "thread-1");
+    let sent: Vec<_> = log
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e["direction"] == "send_intent")
+        .map(|e| e["message"].clone())
+        .collect();
+    let resume = sent
+        .iter()
+        .find(|m| m["method"] == "thread/resume")
+        .unwrap();
+    assert_eq!(resume["params"]["threadId"], "thread-1");
+    assert_eq!(resume["params"]["excludeTurns"], true);
+    assert!(!sent.iter().any(|m| m["method"] == "thread/start"));
     agent.close().await.unwrap();
 }
 
