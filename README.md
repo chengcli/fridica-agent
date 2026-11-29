@@ -233,8 +233,10 @@ The `overleaf` feature re-exports Rust Interleaf's `login` and `NativeSession`.
 `run_native(session, authorize)` serves the development native API: 33 canonical
 tools for project/file discovery and management, search, text/binary reads,
 versioned edits, comments, Track Changes, cloud compilation/log/label pages and
-native history/diff. Two additional helpers preserve pending-only
-`native_suggest_edit` and snapshot-based `native_compile_local` behavior.
+native history/diff. Helpers include `native_suggest_edit` for pending edits and
+`native_compile_local` for snapshot builds. Interleaf 0.5.5 and later also expose
+`native_check` and `native_outline` for inspecting live text.
+`fridica_agent::overleaf::INSTRUCTIONS` supplies worker guidance for these tools.
 `native_compile` uses Overleaf's cloud compiler; only the local helper needs
 worker TeX Live/`latexmk`. `run()` remains the separate Git/LaTeX entry.
 
