@@ -70,14 +70,19 @@ pub fn probe_native() -> Result<usize> {
     let tools = reply["result"]["tools"]
         .as_array()
         .context("native tools missing")?;
+    // The capability catalog is pinned; helper tools may be added if each maps to a capability.
+    let names: std::collections::BTreeSet<&str> =
+        tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    let operations = native_operations();
     ensure!(
-        tools.len() == native_operations().len() + 2
-            && native_operations().len() == 33
-            && tools
+        names.len() == tools.len()
+            && operations.len() == 33
+            && names.iter().all(|n| native_operation(n).is_some())
+            && operations
                 .iter()
-                .all(|t| t["name"].as_str().is_some_and(|n| n.starts_with("native_")))
-            && tools.iter().any(|t| t["name"] == "native_suggest_edit")
-            && tools.iter().any(|t| t["name"] == "native_reply_comment"),
+                .all(|op| names.contains(format!("native_{op}").as_str()))
+            && names.contains("native_suggest_edit")
+            && names.contains("native_reply_comment"),
         "native tool inventory invalid"
     );
     Ok(tools.len())
@@ -107,4 +112,12 @@ pub async fn probe() -> Result<usize> {
         .as_array()
         .map(Vec::len)
         .context("interleaf listed no tools")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn native_probe_accepts_the_bundled_inventory() {
+        assert!(super::probe_native().unwrap() >= 35);
+    }
 }
