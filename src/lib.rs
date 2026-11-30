@@ -9,8 +9,10 @@ pub mod doctor;
 pub mod github;
 #[cfg(feature = "overleaf")]
 pub mod overleaf;
+mod role;
 #[cfg(feature = "scix")]
 pub mod scix;
+pub use role::{Appointment, Role};
 mod session;
 
 pub use agent::{Agent, OutputFormat, Reply, Turn};
