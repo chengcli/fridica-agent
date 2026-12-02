@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "fridica-agent"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1784,9 +1784,9 @@ dependencies = [
 
 [[package]]
 name = "interleaf"
-version = "0.5.1"
+version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b19cd9786d9aa6d41f0391c771dbb59274bf58cef7f491fc87255639b01601a"
+checksum = "f976f8c29e4673a100bc84f16f80c6a2f147bb4e9b9364778a21f03b7163c78c"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
