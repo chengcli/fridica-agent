@@ -1,0 +1,160 @@
+use super::*;
+use rmcp::{model::ClientConfig, ServiceExt};
+use serde_json::{json, Value};
+use wiremock::{
+    matchers::{header, method, path, query_param},
+    Mock, MockServer, Request, ResponseTemplate,
+};
+
+fn catalog(request: &Request) -> ResponseTemplate {
+    let message: Value = request.body_json().unwrap();
+    let result = match message["method"].as_str().unwrap() {
+        "initialize" => json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},
+            "serverInfo":{"name":"mock-atlassian","version":"1"}}),
+        "notifications/initialized" => return ResponseTemplate::new(202),
+        "tools/list" if message["params"]["cursor"] == "next" => json!({"tools":[
+            {"name":"editJiraIssue","inputSchema":{"type":"object","required":["cloudId"]}}],
+        }),
+        "tools/list" => json!({"nextCursor":"next","tools":[
+            {"name":"listJiraProjects","inputSchema":{"type":"object"}},
+            {"name":"executeWrite","inputSchema":{"type":"object"}},
+            {"name":"deleteJiraIssue","inputSchema":{"type":"object"}}]}),
+        "tools/call" => {
+            let args = &message["params"]["arguments"];
+            match message["params"]["name"].as_str().unwrap() {
+                "listJiraProjects" if args["cloudId"] == "inaccessible" => {
+                    json!({"isError":true,"content":[{"type":"text","text":"private upstream detail"}]})
+                }
+                "listJiraProjects" => {
+                    assert_eq!(args["cloudId"], "site");
+                    json!({"content":[{"type":"text","text":"{\"values\":[]}" }]})
+                }
+                "editJiraIssue" => {
+                    assert_eq!(
+                        args,
+                        &json!({"cloudId":"site","issueIdOrKey":"PM-12","fields":{"summary":"Updated"}})
+                    );
+                    json!({"content":[{"type":"text","text":"Updated PM-12"}]})
+                }
+                other => panic!("unexpected tool {other}"),
+            }
+        }
+        other => panic!("unexpected method {other}"),
+    };
+    ResponseTemplate::new(200)
+        .set_body_json(json!({"jsonrpc":"2.0","id":message["id"],"result":result}))
+}
+
+async fn server(auth: &str) -> (MockServer, String) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/mcp"))
+        .and(query_param("tools", "all"))
+        .and(header("Authorization", auth))
+        .respond_with(catalog)
+        .mount(&server)
+        .await;
+    let endpoint = format!("{}/v2/mcp?tools=all", server.uri());
+    (server, endpoint)
+}
+
+#[tokio::test]
+async fn stdio_protocol_exposes_and_forwards_only_discovered_jira_tools() {
+    let (http, endpoint) = server("Basic YUBiOnRlc3Q=").await;
+    let (bridge, upstream) =
+        remote_mcp::connect(&endpoint, authorization("test", "a@b").unwrap(), CATALOG)
+            .await
+            .unwrap();
+    let (a, b) = tokio::io::duplex(16384);
+    let task = tokio::spawn(async move { bridge.serve(a).await.unwrap().waiting().await.unwrap() });
+    let local = ClientConfig::default().serve(b).await.unwrap();
+    let tools = local.list_all_tools().await.unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[1].name, "editJiraIssue");
+    assert_eq!(tools[1].input_schema["required"], json!(["cloudId"]));
+    for name in ["deleteJiraIssue", "executeWrite", "createJiraIssue"] {
+        assert!(local
+            .call_tool_once(CallToolRequestParams::new(name))
+            .await
+            .is_err());
+    }
+    assert!(http
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|request| request.body_json::<Value>().unwrap()["method"] != "tools/call"));
+    let args = json!({"cloudId":"site","issueIdOrKey":"PM-12","fields":{"summary":"Updated"}});
+    let request = CallToolRequestParams::new("editJiraIssue")
+        .with_arguments(args.as_object().unwrap().clone());
+    let CallToolResponse::Complete(response) = local.call_tool_once(request).await.unwrap() else {
+        panic!("expected completed edit");
+    };
+    assert!(serde_json::to_string(&response)
+        .unwrap()
+        .contains("Updated PM-12"));
+    local.cancel().await.unwrap();
+    task.await.unwrap();
+    upstream.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn doctor_checks_the_requested_site_and_reports_remote_errors_privately() {
+    let (http, endpoint) = server("Bearer test").await;
+    let auth = authorization("test", "").unwrap();
+    assert_eq!(
+        probe_at(&endpoint, auth.clone(), Some("site".into()))
+            .await
+            .unwrap(),
+        2
+    );
+    let error = probe_at(&endpoint, auth, Some("inaccessible".into()))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("project listing failed"));
+    assert!(!error.to_string().contains("private upstream detail"));
+    let calls: Vec<Value> = http
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.body_json::<Value>().unwrap())
+        .filter(|message| message["method"] == "tools/call")
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert!(calls
+        .iter()
+        .all(|message| message["params"]["name"] == "listJiraProjects"));
+}
+
+#[tokio::test]
+async fn cross_product_search_alone_does_not_enable_jira() {
+    let http = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(|request: &Request| {
+            let message: Value = request.body_json().unwrap();
+            if message["method"] != "tools/list" {
+                return catalog(request);
+            }
+            ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0", "id": message["id"],
+                "result": {"tools": [{"name":"search", "inputSchema":{"type":"object"}}]}
+            }))
+        })
+        .mount(&http)
+        .await;
+    let error = probe_at(&http.uri(), "Bearer test".into(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), CATALOG.unavailable);
+}
+
+#[test]
+fn attachment_and_credentials() {
+    let spec = jira("fridica-agent-jira");
+    assert!(spec.valid() && !spec.auto_approve && spec.args.is_empty());
+    assert_eq!(spec.env_vars, ["ATLASSIAN_MCP_TOKEN", "JIRA_EMAIL"]);
+    for (token, email) in [("", ""), ("x\ny", ""), ("test", "a:b")] {
+        assert!(authorization(token, email).is_err());
+    }
+}

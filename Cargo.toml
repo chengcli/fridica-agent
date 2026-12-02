@@ -1,6 +1,6 @@
 [package]
 name = "fridica-agent"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Drive Claude Code (stream-json) and Codex (app-server) sessions: approvals, interrupts, resume and structured results"
@@ -14,6 +14,7 @@ categories = ["api-bindings", "asynchronous", "development-tools"]
 default = []
 overleaf = ["dep:anyhow", "dep:interleaf", "dep:reqwest"]
 scix = ["dep:anyhow", "dep:rmcp", "dep:reqwest", "tokio/io-std"]
+jira = ["dep:anyhow", "dep:rmcp", "dep:reqwest", "dep:base64", "tokio/io-std"]
 alphaxiv = ["dep:anyhow", "dep:rmcp", "dep:reqwest", "tokio/io-std"]
 github = ["dep:anyhow", "dep:octocrab", "dep:gix", "dep:base64", "dep:percent-encoding", "tokio/io-std", "tokio/process"]
 
@@ -25,6 +26,11 @@ path = "src/bin/agent.rs"
 name = "fridica-agent-alphaxiv"
 path = "src/bin/alphaxiv.rs"
 required-features = ["alphaxiv"]
+
+[[bin]]
+name = "fridica-agent-jira"
+path = "src/bin/jira.rs"
+required-features = ["jira"]
 
 [[bin]]
 name = "fridica-agent-scix"

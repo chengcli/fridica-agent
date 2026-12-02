@@ -1,4 +1,5 @@
 use super::*;
+use rmcp::{model::*, ServerHandler, ServiceExt};
 use serde_json::{json, Value};
 use wiremock::{
     matchers::{header, method, path},
