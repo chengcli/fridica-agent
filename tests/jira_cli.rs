@@ -5,7 +5,7 @@ use std::process::Command;
 fn server_reports_missing_worker_token_and_rejects_credential_arguments() {
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fridica-agent-jira"))
-            .env_remove("ATLASSIAN_TOKEN")
+            .env("ATLASSIAN_TOKEN", "ignored legacy token")
             .env_remove("ATLASSIAN_MCP_TOKEN")
             .args(args)
             .output()

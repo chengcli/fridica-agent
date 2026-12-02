@@ -153,10 +153,7 @@ async fn cross_product_search_alone_does_not_enable_jira() {
 fn attachment_and_credentials() {
     let spec = jira("fridica-agent-jira");
     assert!(spec.valid() && !spec.auto_approve && spec.args.is_empty());
-    assert_eq!(
-        spec.env_vars,
-        ["ATLASSIAN_MCP_TOKEN", "ATLASSIAN_TOKEN", "JIRA_EMAIL"]
-    );
+    assert_eq!(spec.env_vars, ["ATLASSIAN_MCP_TOKEN", "JIRA_EMAIL"]);
     for (token, email) in [("", ""), ("x\ny", ""), ("test", "a:b")] {
         assert!(authorization(token, email).is_err());
     }
