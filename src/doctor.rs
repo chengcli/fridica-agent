@@ -8,6 +8,7 @@ pub enum Service {
     Alphaxiv,
     Scix,
     Overleaf,
+    Jira,
 }
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -61,11 +62,12 @@ pub async fn run(options: &Options) -> Report {
             None
         }
     }
-    let (github, alphaxiv, scix, overleaf) = tokio::join!(
+    let (github, alphaxiv, scix, overleaf, jira) = tokio::join!(
         selected(options.only, Service::Github, github(options)),
         selected(options.only, Service::Alphaxiv, alphaxiv(options)),
         selected(options.only, Service::Scix, scix(options)),
         selected(options.only, Service::Overleaf, overleaf(options)),
+        selected(options.only, Service::Jira, jira(options)),
     );
     Report {
         checks: github
@@ -73,11 +75,13 @@ pub async fn run(options: &Options) -> Report {
             .chain(alphaxiv)
             .chain(scix)
             .chain(overleaf)
+            .chain(jira)
             .collect(),
     }
 }
 
 #[cfg(any(
+    feature = "jira",
     feature = "github",
     feature = "alphaxiv",
     feature = "scix",
@@ -108,6 +112,7 @@ async fn bounded(
     }
 }
 #[cfg(not(all(
+    feature = "jira",
     feature = "github",
     feature = "alphaxiv",
     feature = "scix",
@@ -132,6 +137,20 @@ async fn github(_options: &Options) -> Check {
     #[cfg(not(feature = "github"))]
     {
         not_built("github", "github")
+    }
+}
+async fn jira(_options: &Options) -> Check {
+    #[cfg(feature = "jira")]
+    {
+        bounded("jira", _options.timeout, async {
+            crate::jira::probe().await
+                .map(|count| format!("Jira project listing succeeded. {count} project management tools available."))
+                .map_err(|err| err.to_string())
+        }).await
+    }
+    #[cfg(not(feature = "jira"))]
+    {
+        not_built("jira", "jira")
     }
 }
 async fn alphaxiv(_options: &Options) -> Check {

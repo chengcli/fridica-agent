@@ -227,6 +227,45 @@ fixed diagnostics rather than printing credentials or upstream response bodies.
 Run `cargo test --locked --features alphaxiv` for mock HTTP/SSE coverage. Live
 alphaXiv authentication and quota-dependent searches require your own API key.
 
+## Jira project management
+
+The optional `jira` feature adds a Rust stdio bridge for Claude Code and Codex.
+It connects to Atlassian's hosted MCP endpoint at
+`https://mcp.atlassian.com/v2/mcp?tools=all`. Install the bridge and doctor on
+each worker that needs Jira access.
+
+```sh
+cargo install --locked --path . --features jira --bin fridica-agent-jira --bin fridica-agent
+```
+
+Set `ATLASSIAN_MCP_TOKEN` in the worker environment. If it is unset or empty,
+the bridge uses `ATLASSIAN_TOKEN`. For a personal API token, also
+set `JIRA_EMAIL` to its owner's Atlassian email. For a service account API key,
+leave `JIRA_EMAIL` unset to use Bearer authentication. Enable API token access
+for Rovo MCP in the Atlassian organization and allow HTTPS to
+`mcp.atlassian.com`. Request `read:jira:agent-interface`,
+`search:jira:agent-interface` and `write:jira:agent-interface` for the full
+tool set. [Atlassian authentication guide](https://developer.atlassian.com/cloud/rovo-mcp/guides/configuring-authentication-via-api-token/)
+
+```rust
+#[cfg(feature = "jira")]
+fn enable_jira(spec: &mut fridica_agent::Spec) {
+    spec.mcp_servers.push(fridica_agent::jira::jira("fridica-agent-jira"));
+}
+```
+
+Supply the intended site's `cloudId` on Jira calls that require it. The host
+controls tool approval. Workers can list projects and assignees, search issues
+with JQL, read, create and edit issues, list and apply workflow transitions,
+comment, list link types, link dependent issues and manage sprints. Discovery
+and invocation use the same allowlist and upstream schemas. The available
+subset depends on the account's permissions. [Atlassian tool catalog](https://developer.atlassian.com/cloud/rovo-mcp/guides/supported-tools/)
+
+To check a worker, set `JIRA_CLOUD_ID` to the intended site ID and run
+`fridica-agent doctor --only jira`. The check discovers the catalog and calls
+`listJiraProjects` on that site. It reports a failure if Atlassian offers no
+supported tools or rejects project listing.
+
 ## Native Overleaf collaboration (development)
 
 The `overleaf` feature re-exports Rust Interleaf's `login` and `NativeSession`.
@@ -378,14 +417,15 @@ The host handles tool approvals, including pushes.
 
 ## MCP doctor
 
-Install the operator command on the worker machine with all four capabilities:
+Install the operator command on the worker machine with all five capabilities.
 
 ```sh
-cargo install --path . --features github,alphaxiv,scix,overleaf --bins
+cargo install --path . --features github,alphaxiv,scix,overleaf,jira --bins
 fridica-agent doctor
 fridica-agent doctor --json --timeout 60
 fridica-agent doctor --only github --github-token-env WORKER_GITHUB_TOKEN
 fridica-agent doctor --only alphaxiv
+fridica-agent doctor --only jira
 fridica-agent doctor --only scix
 fridica-agent doctor --only overleaf
 ```

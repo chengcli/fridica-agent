@@ -7,8 +7,12 @@ pub mod codex;
 pub mod doctor;
 #[cfg(feature = "github")]
 pub mod github;
+#[cfg(feature = "jira")]
+pub mod jira;
 #[cfg(feature = "overleaf")]
 pub mod overleaf;
+#[cfg(any(feature = "jira", feature = "alphaxiv"))]
+mod remote_mcp;
 mod role;
 #[cfg(feature = "scix")]
 pub mod scix;
