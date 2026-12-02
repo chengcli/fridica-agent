@@ -234,8 +234,13 @@ The `overleaf` feature re-exports Rust Interleaf's `login` and `NativeSession`.
 tools for project/file discovery and management, search, text/binary reads,
 versioned edits, comments, Track Changes, cloud compilation/log/label pages and
 native history/diff. Helpers include `native_suggest_edit` for pending edits and
-`native_compile_local` for snapshot builds. Interleaf 0.5.5 and later also expose
-`native_check` and `native_outline` for inspecting live text.
+`native_compile_local` for snapshot builds. Read-only helpers inspect the live text:
+`native_check` and `native_outline`, and, from Interleaf 0.5.7, `native_cite_check` and
+`native_cite_context`. These two compare cited `.bib` entries with Crossref, DataCite,
+doi.org and arXiv and show each citing sentence with the abstract of the cited work
+(also from OpenAlex). They contact those public services from the worker without a key
+and send only DOIs, arXiv ids and, for a published entry with neither, its title, first
+author, year and journal.
 `fridica_agent::overleaf::INSTRUCTIONS` supplies worker guidance for these tools.
 `native_compile` uses Overleaf's cloud compiler; only the local helper needs
 worker TeX Live/`latexmk`. `run()` remains the separate Git/LaTeX entry.
