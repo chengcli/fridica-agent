@@ -7,6 +7,7 @@ use std::env;
 
 pub const ENDPOINT: &str = "https://mcp.atlassian.com/v2/mcp?tools=all";
 pub const TOKEN_ENV: &str = "ATLASSIAN_MCP_TOKEN";
+pub const READ_TOKEN_ENV: &str = "ATLASSIAN_MCP_READ_TOKEN";
 pub const EMAIL_ENV: &str = "JIRA_EMAIL";
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
@@ -22,6 +23,7 @@ const CATALOG: Catalog = Catalog {
         "transitionJiraIssue",
         "listJiraIssueTransitions",
         "addOrEditJiraIssueComment",
+        "listJiraIssueComments",
         "createJiraIssueLink",
         "listJiraIssueLinkTypes",
         "listJiraBoards",
@@ -32,6 +34,23 @@ const CATALOG: Catalog = Catalog {
     ],
     required: None,
     unavailable: "Atlassian offered no supported Jira tools. Check the token's Jira agent-interface scopes and the organization's Rovo MCP permissions.",
+};
+
+// Positive list: newly discovered upstream tools cannot acquire write access here.
+const READ_CATALOG: Catalog = Catalog {
+    allowed: &[
+        "listJiraProjects",
+        "getJiraIssue",
+        "searchJiraIssuesUsingJql",
+        "listJiraIssueTransitions",
+        "listJiraIssueLinkTypes",
+        "listJiraBoards",
+        "listJiraBoardSprints",
+        "getJiraBoardSprintData",
+        "listJiraIssueAssignableUsers",
+        "listJiraIssueComments",
+    ],
+    ..CATALOG
 };
 
 /// Attach the installed stdio bridge to a worker's explicit MCP configuration.
@@ -67,11 +86,11 @@ fn authorization(token: &str, email: &str) -> Result<String> {
     ))
 }
 
-fn worker_authorization() -> Result<String> {
+fn worker_authorization(variable: &str) -> Result<String> {
     // Claude expands an unset forwarded variable to the empty string.
-    let token = env::var_os(TOKEN_ENV)
+    let token = env::var_os(variable)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("set ATLASSIAN_MCP_TOKEN on this worker"))?
+        .ok_or_else(|| anyhow!("set {variable} on this worker"))?
         .into_string()
         .map_err(|_| anyhow!("invalid Atlassian API token encoding"))?;
     let email = match env::var(EMAIL_ENV) {
@@ -85,7 +104,18 @@ fn worker_authorization() -> Result<String> {
 /// Serve the discovered Jira project management tools over stdio.
 pub async fn run() -> Result<()> {
     let (bridge, upstream) =
-        remote_mcp::connect(ENDPOINT, worker_authorization()?, CATALOG).await?;
+        remote_mcp::connect(ENDPOINT, worker_authorization(TOKEN_ENV)?, CATALOG).await?;
+    remote_mcp::serve(bridge, upstream).await
+}
+
+/// Serve only read operations with the separately provisioned reader credential.
+pub async fn run_read_only() -> Result<()> {
+    let (bridge, upstream) = remote_mcp::connect(
+        ENDPOINT,
+        worker_authorization(READ_TOKEN_ENV)?,
+        READ_CATALOG,
+    )
+    .await?;
     remote_mcp::serve(bridge, upstream).await
 }
 
@@ -93,7 +123,17 @@ pub async fn run() -> Result<()> {
 pub async fn probe() -> Result<usize> {
     probe_at(
         ENDPOINT,
-        worker_authorization()?,
+        worker_authorization(TOKEN_ENV)?,
+        env::var("JIRA_CLOUD_ID").ok(),
+    )
+    .await
+}
+
+/// Verify access using the same reader credential as a read-only job.
+pub async fn probe_read_only() -> Result<usize> {
+    probe_at(
+        ENDPOINT,
+        worker_authorization(READ_TOKEN_ENV)?,
         env::var("JIRA_CLOUD_ID").ok(),
     )
     .await

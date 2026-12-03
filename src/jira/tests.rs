@@ -158,3 +158,30 @@ fn attachment_and_credentials() {
         assert!(authorization(token, email).is_err());
     }
 }
+
+#[tokio::test]
+async fn reader_rejects_a_direct_write_call_before_forwarding() {
+    let (http, endpoint) = server("Bearer reader").await;
+    let (bridge, upstream) = remote_mcp::connect(&endpoint, "Bearer reader".into(), READ_CATALOG)
+        .await
+        .unwrap();
+    let (a, b) = tokio::io::duplex(16384);
+    let task = tokio::spawn(async move { bridge.serve(a).await.unwrap().waiting().await.unwrap() });
+    let client = ClientConfig::default().serve(b).await.unwrap();
+    let tools = client.list_all_tools().await.unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "listJiraProjects");
+    assert!(client
+        .call_tool_once(CallToolRequestParams::new("editJiraIssue"))
+        .await
+        .is_err());
+    assert!(http
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .all(|r| r.body_json::<Value>().unwrap()["method"] != "tools/call"));
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+    upstream.cancel().await.unwrap();
+}
