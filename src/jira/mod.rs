@@ -129,6 +129,16 @@ pub async fn probe() -> Result<usize> {
     .await
 }
 
+/// Verify access using the same reader credential as a read-only job.
+pub async fn probe_read_only() -> Result<usize> {
+    probe_at(
+        ENDPOINT,
+        worker_authorization(READ_TOKEN_ENV)?,
+        env::var("JIRA_CLOUD_ID").ok(),
+    )
+    .await
+}
+
 async fn probe_at(
     endpoint: &str,
     authorization: String,
