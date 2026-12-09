@@ -60,6 +60,19 @@ impl From<Error> for WireError {
         Self::of(f.kind, &f.code)
     }
 }
+/// Qoder daemon frames that are not session output: keep-alives and MCP status
+/// events are dropped, and a protocol error or a failed session ends the turn.
+fn daemon_frame(m: &Value) -> Result<bool, WireError> {
+    Ok(match m["type"].as_str().unwrap_or("") {
+        "keep_alive" => true,
+        "status_event" if m["status"] == "daemon.session_updated" => {
+            return Err(WireError::execution("qoder_session_failed"))
+        }
+        "status_event" => true,
+        "protocol_error" => return Err(WireError::execution("qoder_protocol_error")),
+        _ => false,
+    })
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Control {
@@ -268,13 +281,21 @@ impl Session {
                 let id = self.next_id();
                 self.send(json!({"id":id,"method":"turn/interrupt","params":{"threadId":self.session,"turnId":self.turn}})).await
             }
-            Backend::Claude | Backend::Qoder => {
+            Backend::Claude => {
                 if !self.in_turn {
                     return Ok(());
                 }
                 let id = self.next_id();
                 let request_id = self.request_id(id);
                 self.send(json!({"type":"control_request","request_id":request_id,"request":{"subtype":"interrupt"}})).await
+            }
+            Backend::Qoder => {
+                if !self.in_turn {
+                    return Ok(());
+                }
+                let id = self.next_id();
+                let request_id = self.request_id(id);
+                self.send(json!({"type":"control_request","session_id":self.session,"request_id":request_id,"request":{"type":"interrupt","subtype":"interrupt"}})).await
             }
         }
     }
@@ -301,6 +322,9 @@ impl Session {
                         .await?;
                     if let Ok(message) = serde_json::from_slice::<Value>(&line) {
                         if message.is_object() {
+                            if self.spec.backend == Backend::Qoder && daemon_frame(&message)? {
+                                continue;
+                            }
                             return Ok(message);
                         }
                     }
@@ -376,6 +400,22 @@ impl Session {
                 }
                 self.pending.push_back(m);
             }
+        }
+    }
+    /// The daemon response for `request_id`; frames that arrive meanwhile are
+    /// queued for the turn.
+    pub async fn response(&mut self, request_id: &str) -> Result<Value, WireError> {
+        loop {
+            let m = self.receive(true).await?;
+            if m["type"].as_str() == Some("control_response")
+                && m["response"]["request_id"].as_str() == Some(request_id)
+            {
+                return Ok(m);
+            }
+            if self.pending.len() >= 64 {
+                return Err(WireError::execution("backend_pending_output_limit"));
+            }
+            self.pending.push_back(m);
         }
     }
     pub async fn approve(

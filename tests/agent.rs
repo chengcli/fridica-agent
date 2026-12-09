@@ -216,22 +216,62 @@ async fn claude_turn_asks_for_approval_and_repairs_an_unstructured_answer() {
     assert!(!agent.alive());
 }
 
-/// A Qoder backend that asks to run `ls` once, then answers each prompt in turn.
+/// A successful daemon response for `id`.
+fn daemon_ok(id: &Value, response: Value) -> Value {
+    json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}})
+}
+/// The daemon's `open_session` reply: the session ID is on the frame itself.
+fn daemon_session(id: &Value, session: &str) -> Value {
+    json!({"type":"control_response","session_id":session,"response":{"subtype":"success","request_id":id}})
+}
+/// A daemon request the daemon refuses.
+fn daemon_error(id: &Value, code: &str) -> Value {
+    json!({"type":"control_response","response":{"subtype":"error","request_id":id,"code":code,"error":"refused","retryable":false}})
+}
+/// A Qoder daemon that opens the session `qoder-1`, then runs `turn` on it.
+fn qoder_daemon(turn: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static) -> Script {
+    Arc::new(move |m| match m["request"]["type"].as_str() {
+        Some("daemon.initialize") => vec![daemon_ok(
+            &m["request_id"],
+            json!({"daemon_protocol_version":2,"daemon_version":"1.1.108","capabilities":["multi_session_v2"]}),
+        )],
+        Some("daemon.authenticate") => {
+            vec![daemon_ok(&m["request_id"], json!({"authenticated":true}))]
+        }
+        Some("daemon.open_session") => vec![daemon_session(&m["request_id"], "qoder-1")],
+        _ => turn(m),
+    })
+}
+
+/// A Qoder session that asks to run `ls` once, then answers each prompt in turn.
 fn qoder(answers: Vec<&'static str>) -> Script {
     let answers = Arc::new(Mutex::new(VecDeque::from(answers)));
     let asked = Arc::new(Mutex::new(false));
-    Arc::new(move |m| {
+    qoder_daemon(move |m| {
         let result = |text: &str| json!({"type":"result","subtype":"success","session_id":"qoder-1","is_error":false,"result":text});
         match m["type"].as_str() {
             Some("user") if !std::mem::replace(&mut *asked.lock().unwrap(), true) => vec![
                 json!({"type":"system","subtype":"init","session_id":"qoder-1","permissionMode":"acceptEdits"}),
-                json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"ls"}}}),
+                json!({"type":"control_request","session_id":"qoder-1","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"ls"}}}),
             ],
             Some("user") => vec![result(answers.lock().unwrap().pop_front().unwrap())],
             Some("control_response") => vec![result(answers.lock().unwrap().pop_front().unwrap())],
             _ => vec![],
         }
     })
+}
+/// The worker arguments of the `open_session` request the driver sent.
+fn worker_args(sent: &[Value]) -> Vec<String> {
+    let open = sent
+        .iter()
+        .find(|m| m["request"]["type"] == "daemon.open_session")
+        .unwrap();
+    open["request"]["worker_args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_str().unwrap().to_owned())
+        .collect()
 }
 
 #[tokio::test]
@@ -268,14 +308,7 @@ async fn qoder_turn_asks_for_approval_and_repairs_an_unstructured_answer() {
         ("command", "Bash: ls")
     );
     let command = launch.commands.lock().unwrap()[0].clone();
-    assert_eq!(command[0], "qoder");
-    assert!(command
-        .windows(2)
-        .any(|w| w == ["--permission-mode", "accept_edits"]));
-    assert!(command
-        .windows(2)
-        .any(|w| w == ["--permission-prompt-tool", "stdio"]));
-    assert!(!command.contains(&"--session-id".to_string()));
+    assert_eq!(command, ["qoder", "--sdk"]);
     let sent: Vec<_> = log
         .0
         .lock()
@@ -284,19 +317,34 @@ async fn qoder_turn_asks_for_approval_and_repairs_an_unstructured_answer() {
         .filter(|e| e["direction"] == "send_intent")
         .map(|e| e["message"].clone())
         .collect();
-    assert_eq!(sent[0]["request"]["subtype"], "initialize");
+    assert_eq!(sent[0]["request"]["type"], "daemon.initialize");
+    assert_eq!(sent[1]["request"]["type"], "daemon.authenticate");
+    assert_eq!(sent[2]["request"]["cwd"], "/work");
+    let worker = worker_args(&sent);
+    assert!(worker
+        .windows(2)
+        .any(|w| w == ["--permission-mode", "accept_edits"]));
+    assert!(worker
+        .windows(2)
+        .any(|w| w == ["--permission-prompt-tool", "stdio"]));
+    assert!(!worker.iter().any(|w| w == "--session-id"));
+    // The session is initialized before the first prompt.
+    assert_eq!(sent[3]["request"]["type"], "initialize");
+    assert_eq!(sent[3]["session_id"], "qoder-1");
+    assert_eq!(sent[4]["session_id"], "qoder-1");
     assert_eq!(
-        sent[1]["message"]["content"][0]["text"],
+        sent[4]["message"]["content"][0]["text"],
         "List the files.\n\nAnswer in JSON."
     );
-    assert_eq!(sent[2]["response"]["response"]["behavior"], "allow");
-    assert_eq!(sent[2]["response"]["response"]["toolUseID"], "t1");
+    assert_eq!(sent[5]["session_id"], "qoder-1");
+    assert_eq!(sent[5]["response"]["response"]["behavior"], "allow");
+    assert_eq!(sent[5]["response"]["response"]["toolUseID"], "t1");
     assert_eq!(
-        sent[2]["response"]["response"]["updatedInput"],
+        sent[5]["response"]["response"]["updatedInput"],
         json!({"command":"ls"})
     );
     assert_eq!(
-        sent[3]["message"]["content"][0]["text"],
+        sent[6]["message"]["content"][0]["text"],
         "Return only the JSON."
     );
     // The wire's camelCase mode is the mode the CLI was asked for.
@@ -316,6 +364,57 @@ async fn a_qoder_fork_resumes_the_source_with_fork_session() {
         script: qoder(vec!["Forked.", "{\"ok\":true}"]),
         commands: Mutex::new(vec![]),
     });
+    let log = Arc::new(Log::default());
+    let agent = Agent::new(
+        spec(Backend::Qoder),
+        Options::default(),
+        launch.clone(),
+        Arc::new(Ids),
+        log.clone(),
+    )
+    .unwrap();
+    let approver = Arc::new(Decide(ApprovalDecision::Once, Mutex::new(vec![])));
+    let mut t = turn("Continue.", approver, Some(json_answer()));
+    t.fork_from = "qoder-src".into();
+    let reply = agent.run(t).await.unwrap();
+    assert_eq!(reply.backend_session_id, "qoder-1");
+    let sent: Vec<_> = log
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e["direction"] == "send_intent")
+        .map(|e| e["message"].clone())
+        .collect();
+    let worker = worker_args(&sent);
+    assert!(
+        worker
+            .windows(3)
+            .any(|w| w == ["--resume", "qoder-src", "--fork-session"]),
+        "{worker:?}"
+    );
+    agent.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_qoder_session_the_daemon_no_longer_has_is_replaced_or_refused() {
+    let lost: Script = Arc::new(|m| match m["request"]["type"].as_str() {
+        Some("daemon.initialize") => vec![daemon_ok(&m["request_id"], json!({}))],
+        Some("daemon.authenticate") => {
+            vec![daemon_ok(&m["request_id"], json!({"authenticated":true}))]
+        }
+        Some("daemon.open_session") => {
+            vec![daemon_error(
+                &m["request_id"],
+                "CHAT_SESSION_HISTORY_MISSING",
+            )]
+        }
+        _ => vec![],
+    });
+    let launch = Arc::new(Launch {
+        script: lost,
+        commands: Mutex::new(vec![]),
+    });
     let agent = Agent::new(
         spec(Backend::Qoder),
         Options::default(),
@@ -324,24 +423,31 @@ async fn a_qoder_fork_resumes_the_source_with_fork_session() {
         Arc::new(Log::default()),
     )
     .unwrap();
-    let approver = Arc::new(Decide(ApprovalDecision::Once, Mutex::new(vec![])));
-    let mut t = turn("Continue.", approver, Some(json_answer()));
+    let approver = Arc::new(Decide(ApprovalDecision::Deny, Mutex::new(vec![])));
+    // A fork never starts fresh.
+    let mut t = turn("Continue.", approver.clone(), None);
     t.fork_from = "qoder-src".into();
-    let reply = agent.run(t).await.unwrap();
-    assert_eq!(reply.backend_session_id, "qoder-1");
-    let command = launch.commands.lock().unwrap()[0].clone();
-    assert!(
-        command
-            .windows(3)
-            .any(|w| w == ["--resume", "qoder-src", "--fork-session"]),
-        "{command:?}"
+    let error = agent.run(t).await.unwrap_err();
+    assert_eq!(
+        (error.kind, error.code.as_str()),
+        (Failure::Execution, "fork_source_missing")
     );
+    assert_eq!(launch.commands.lock().unwrap().len(), 1);
+    // A resume runs once in a fresh session; the daemon refuses that one too.
+    let mut t = turn("Continue.", approver, None);
+    t.resume = "qoder-src".into();
+    let error = agent.run(t).await.unwrap_err();
+    assert_eq!(
+        (error.kind, error.code.as_str()),
+        (Failure::Execution, "backend_session_unavailable")
+    );
+    assert_eq!(launch.commands.lock().unwrap().len(), 3);
     agent.close().await.unwrap();
 }
 
 #[tokio::test]
 async fn a_qoder_permission_mode_fallback_is_recorded_as_a_notice() {
-    let script: Script = Arc::new(|m| match m["type"].as_str() {
+    let script = qoder_daemon(|m| match m["type"].as_str() {
         Some("user") => vec![
             json!({"type":"system","subtype":"init","session_id":"qoder-1","permissionMode":"default"}),
             json!({"type":"result","subtype":"success","session_id":"qoder-1","is_error":false,"result":"done"}),
@@ -711,14 +817,14 @@ async fn usage_limits_are_rate_limited_failures() {
             _ => vec![],
         }
     });
-    let qoder_limited: Script = Arc::new(|m| match m["type"].as_str() {
+    let qoder_limited = qoder_daemon(|m| match m["type"].as_str() {
         Some("user") => vec![
             json!({"type":"assistant","error":"rate_limit","message":{"content":[]}}),
             json!({"type":"result","subtype":"error_during_execution","session_id":"qoder-1","is_error":true,"error_code":110,"errors":["Daily usage limit reached"]}),
         ],
         _ => vec![],
     });
-    let qoder_failing: Script = Arc::new(|m| match m["type"].as_str() {
+    let qoder_failing = qoder_daemon(|m| match m["type"].as_str() {
         Some("user") => vec![
             json!({"type":"result","subtype":"error_during_execution","session_id":"qoder-1","is_error":true,"error_code":500,"errors":["boom"]}),
         ],
@@ -815,7 +921,7 @@ fn explicit_mcp_definitions_replace_ambient_entries_without_reading_secrets() {
     );
     assert_eq!(config["mcpServers"].as_object().unwrap().len(), 1);
     assert!(!words.iter().any(|w| w.contains("mcp__github__*")));
-    let words = qoder::command(&s, "", "");
+    let words = qoder::worker_args(&s, "", "");
     let index = words.iter().position(|w| w == "--mcp-config").unwrap();
     let config: Value = serde_json::from_str(&words[index + 1]).unwrap();
     assert_eq!(config["mcpServers"]["github"]["command"], "/opt/server");
@@ -831,7 +937,7 @@ fn explicit_mcp_definitions_replace_ambient_entries_without_reading_secrets() {
     let words = claude::command(&s, "", "session", "");
     let index = words.iter().position(|w| w == "--allowedTools").unwrap();
     assert_eq!(words[index + 1], "Read,Glob,Grep,mcp__github__*");
-    assert!(qoder::command(&s, "", "")
+    assert!(qoder::worker_args(&s, "", "")
         .windows(2)
         .any(|w| w == ["--allowed-tools", "mcp__github__*"]));
     let original = s.clone();

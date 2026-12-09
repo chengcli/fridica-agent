@@ -1,10 +1,14 @@
-//! Qoder CLI `qoder --print` with stream-json input/output and stdio control
-//! requests (initialize, interrupt, can_use_tool).
+//! Qoder CLI in daemon mode (`qoder --sdk`, protocol v2): the daemon opens one
+//! session worker from `worker_args` and relays its frames, approvals included.
 use crate::{
     session::{Session, WireError},
     ApprovalDecision, ApprovalRequest, Spec,
 };
 use serde_json::{json, Value};
+
+/// The daemon protocol and SDK version this driver speaks.
+const PROTOCOL: u64 = 2;
+const SDK_VERSION: &str = "1.0.61";
 
 /// The permission mode Qoder should report for this policy, in the CLI's
 /// spelling. The wire reports the same mode in camelCase.
@@ -27,10 +31,14 @@ fn expected_mode(spec: &Spec) -> &'static str {
 fn settings() -> Value {
     json!({"autoMemoryEnabled":false,"enabledPlugins":{}})
 }
-/// The `qoder` command line; `fork_from` copies that session into a new one,
-/// `resume` continues a session, otherwise Qoder starts a session and reports
-/// its own ID.
-pub fn command(spec: &Spec, resume: &str, fork_from: &str) -> Vec<String> {
+/// The `qoder` command line: the daemon, which starts the session itself.
+pub fn command() -> Vec<String> {
+    vec!["qoder".into(), "--sdk".into()]
+}
+/// The session worker's arguments; `fork_from` copies that session into a new
+/// one, `resume` continues a session, otherwise Qoder starts a session and
+/// reports its own ID.
+pub fn worker_args(spec: &Spec, resume: &str, fork_from: &str) -> Vec<String> {
     let p = &spec.policy;
     let mut allowed: Vec<String> = ["Read", "Glob", "Grep"].map(String::from).to_vec();
     let mut mode = "default";
@@ -57,7 +65,6 @@ pub fn command(spec: &Spec, resume: &str, fork_from: &str) -> Vec<String> {
         allowed.push(format!("mcp__{}__*", server.name));
     }
     let mut args = vec![
-        "qoder".into(),
         "--print".into(),
         "--input-format".into(),
         "stream-json".into(),
@@ -98,14 +105,57 @@ pub fn command(spec: &Spec, resume: &str, fork_from: &str) -> Vec<String> {
     }
     args
 }
-pub(crate) async fn handshake(s: &mut Session) -> Result<(), WireError> {
+/// One daemon request and its response frame; frames that arrive meanwhile wait
+/// for the turn.
+async fn call(s: &mut Session, method: &str, params: Value) -> Result<Value, WireError> {
     let id = s.next_id();
     let request_id = s.request_id(id);
-    s.send(json!({"type":"control_request","request_id":request_id,"request":{"type":"initialize","subtype":"initialize"}})).await
+    let mut request = json!({"type": format!("daemon.{method}")});
+    if let (Some(request), Some(params)) = (request.as_object_mut(), params.as_object()) {
+        request.extend(params.clone());
+    }
+    s.send(json!({"type":"control_request","request_id":request_id,"request":request}))
+        .await?;
+    let frame = s.response(&request_id).await?;
+    if frame["response"]["subtype"] == "error" {
+        // The session a resume or fork names is no longer on disk.
+        if frame["response"]["code"] == "CHAT_SESSION_HISTORY_MISSING" {
+            return Err(WireError::lost());
+        }
+        return Err(WireError::execution("qoder_daemon_request_failed"));
+    }
+    Ok(frame)
+}
+pub(crate) async fn handshake(s: &mut Session) -> Result<(), WireError> {
+    let params = json!({
+        "daemon_protocol_version": PROTOCOL,
+        "sdk_version": SDK_VERSION,
+        "capabilities": ["multi_session_v2"],
+        "business": {"product": s.options.client.name, "version": s.options.client.version},
+        "auth": {"type": "qodercli"},
+    });
+    call(s, "initialize", params).await?;
+    let authenticated = call(s, "authenticate", json!({})).await?;
+    if authenticated["response"]["response"]["authenticated"] != true {
+        return Err(WireError::refusal("qoder_not_authenticated"));
+    }
+    let mut params = json!({"worker_args": worker_args(&s.spec, &s.resume, &s.fork_from)});
+    if !s.spec.cwd.starts_with("~") {
+        params["cwd"] = json!(s.spec.cwd);
+    }
+    let opened = call(s, "open_session", params).await?;
+    let Some(session) = opened["session_id"].as_str().filter(|id| !id.is_empty()) else {
+        return Err(WireError::execution("qoder_session_unavailable"));
+    };
+    s.session = session.into();
+    // The session answers nothing until it is initialized.
+    let id = s.next_id();
+    let request_id = s.request_id(id);
+    s.send(json!({"type":"control_request","session_id":s.session,"request_id":request_id,"request":{"type":"initialize","subtype":"initialize"}})).await
 }
 pub(crate) async fn job(s: &mut Session, prompt: &str) -> Result<String, WireError> {
     s.send(
-        json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":prompt}]},"parent_tool_use_id":null}),
+        json!({"type":"user","session_id":s.session,"message":{"role":"user","content":[{"type":"text","text":prompt}]},"parent_tool_use_id":null}),
     )
     .await?;
     s.in_turn = true;
@@ -218,21 +268,27 @@ async fn control(s: &mut Session, m: Value) -> Result<(), WireError> {
         .as_str()
         .or_else(|| r["type"].as_str())
         .unwrap_or("");
-    if !matches!(subtype, "can_use_tool" | "permission_response") {
+    let response = if !matches!(subtype, "can_use_tool" | "permission_response") {
         let error = format!("not supported by {}", s.options.client.title);
-        return s.send(json!({"type":"control_response","response":{"subtype":"error","request_id":id,"error":error}})).await;
-    }
-    let (request, input) = describe(r, id);
-    let decision = s.approve(request).await?;
-    let mut response = if decision == ApprovalDecision::Deny {
-        json!({"behavior":"deny","message":"The owner declined this action; continue without it."})
+        json!({"subtype":"error","request_id":id,"code":"METHOD_NOT_FOUND","error":error,"retryable":false})
     } else {
-        json!({"behavior":"allow","updatedInput":input})
+        let (request, input) = describe(r, id);
+        let decision = s.approve(request).await?;
+        let mut allow = if decision == ApprovalDecision::Deny {
+            json!({"behavior":"deny","message":"The owner declined this action; continue without it."})
+        } else {
+            json!({"behavior":"allow","updatedInput":input})
+        };
+        if let Some(tool_use_id) = r.get("tool_use_id").filter(|v| !v.is_null()) {
+            allow["toolUseID"] = tool_use_id.clone();
+        }
+        json!({"subtype":"success","request_id":id,"response":allow})
     };
-    if let Some(tool_use_id) = r.get("tool_use_id").filter(|v| !v.is_null()) {
-        response["toolUseID"] = tool_use_id.clone();
+    let mut frame = json!({"type":"control_response","response":response});
+    if let Some(session) = m["session_id"].as_str().filter(|s| !s.is_empty()) {
+        frame["session_id"] = json!(session);
     }
-    s.send(json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}})).await
+    s.send(frame).await
 }
 /// The permission mode as one spelling, so the CLI's `accept_edits` and the
 /// wire's `acceptEdits` compare equal.

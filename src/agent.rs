@@ -357,7 +357,7 @@ async fn run_turn(
             let command = match spec.backend {
                 Backend::Codex => codex::command(spec, &owner.options.disabled_mcp_servers),
                 Backend::Claude => claude::command(spec, &resume, &id, &fork_from),
-                Backend::Qoder => qoder::command(spec, &resume, &fork_from),
+                Backend::Qoder => qoder::command(),
             };
             owner
                 .recorder

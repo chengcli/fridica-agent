@@ -5,9 +5,8 @@ Drive [Claude Code](https://docs.claude.com/en/docs/claude-code),
 agent sessions from Rust.
 
 `fridica-agent` speaks `claude -p --input-format stream-json --output-format stream-json`,
-`codex app-server` (JSON-RPC) and
-`qoder --print --input-format stream-json --output-format stream-json`, and gives all
-three the same interface:
+`codex app-server` (JSON-RPC) and `qoder --sdk` (the Qoder CLI daemon, protocol
+v2), and gives all three the same interface:
 
 - **One handle per session.** An `Agent` starts its backend on the first turn,
   keeps it for later turns, and stops it on failure, idle timeout or `close()`.
@@ -140,8 +139,13 @@ and kill the whole group on `terminate`, so tools the agent started stop too.
 
 Tested against the Claude Code, Codex and Qoder CLIs current at each release;
 all three protocols change with their CLIs, so pin the CLI versions you deploy.
-Qoder names its own sessions, and resuming a session it no longer has fails the
-turn instead of running once in a fresh session.
+Qoder runs in daemon mode: the driver starts `qoder --sdk`, authenticates and
+opens one session worker per process, so it needs no SDK environment variables.
+Qoder names its own sessions; a session the daemon no longer has (its transcript
+is gone, or the turn's `cwd` differs) is replaced by one fresh session on
+resume, and fails a fork with `fork_source_missing`. The daemon adds
+`ImageUnderstand`, `mcp_call`, `mcp_get` and `mcp_list` to the tools `--tools`
+allows.
 
 ## License
 
