@@ -1,8 +1,8 @@
 //! One live backend process: line-framed reading, recorded writes, control
 //! signals, approvals and request/response matching.
 use crate::{
-    claude, codex, ApprovalDecision, ApprovalRequest, Approver, Backend, Child, Error, Failure,
-    Options, Recorder, Spec, LINE_LIMIT,
+    claude, codex, qoder, ApprovalDecision, ApprovalRequest, Approver, Backend, Child, Error,
+    Failure, Options, Recorder, Spec, LINE_LIMIT,
 };
 use serde_json::{json, Value};
 use std::{
@@ -268,7 +268,7 @@ impl Session {
                 let id = self.next_id();
                 self.send(json!({"id":id,"method":"turn/interrupt","params":{"threadId":self.session,"turnId":self.turn}})).await
             }
-            Backend::Claude => {
+            Backend::Claude | Backend::Qoder => {
                 if !self.in_turn {
                     return Ok(());
                 }
@@ -407,6 +407,7 @@ impl Session {
         match self.spec.backend {
             Backend::Codex => codex::handshake(self).await,
             Backend::Claude => claude::handshake(self).await,
+            Backend::Qoder => qoder::handshake(self).await,
         }
     }
     /// One turn; returns the final assistant text.
@@ -414,6 +415,7 @@ impl Session {
         match self.spec.backend {
             Backend::Codex => codex::job(self, prompt, schema).await,
             Backend::Claude => claude::job(self, prompt).await,
+            Backend::Qoder => qoder::job(self, prompt).await,
         }
     }
 }

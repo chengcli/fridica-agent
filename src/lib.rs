@@ -11,6 +11,7 @@ pub mod github;
 pub mod jira;
 #[cfg(feature = "overleaf")]
 pub mod overleaf;
+pub mod qoder;
 #[cfg(any(feature = "jira", feature = "alphaxiv"))]
 mod remote_mcp;
 mod role;
@@ -35,12 +36,14 @@ pub const LINE_LIMIT: usize = 4 * 1024 * 1024;
 pub enum Backend {
     Claude,
     Codex,
+    Qoder,
 }
 impl Backend {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Qoder => "qoder",
         }
     }
 }
