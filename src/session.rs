@@ -1,8 +1,8 @@
 //! One live backend process: line-framed reading, recorded writes, control
 //! signals, approvals and request/response matching.
 use crate::{
-    claude, codex, ApprovalDecision, ApprovalRequest, Approver, Backend, Child, Error, Failure,
-    Options, Recorder, Spec, LINE_LIMIT,
+    claude, codex, qoder, ApprovalDecision, ApprovalRequest, Approver, Backend, Child, Error,
+    Failure, Options, Recorder, Spec, LINE_LIMIT,
 };
 use serde_json::{json, Value};
 use std::{
@@ -59,6 +59,19 @@ impl From<Error> for WireError {
     fn from(f: Error) -> Self {
         Self::of(f.kind, &f.code)
     }
+}
+/// Qoder daemon frames that are not session output: keep-alives and MCP status
+/// events are dropped, and a protocol error or a failed session ends the turn.
+fn daemon_frame(m: &Value) -> Result<bool, WireError> {
+    Ok(match m["type"].as_str().unwrap_or("") {
+        "keep_alive" => true,
+        "status_event" if m["status"] == "daemon.session_updated" => {
+            return Err(WireError::execution("qoder_session_failed"))
+        }
+        "status_event" => true,
+        "protocol_error" => return Err(WireError::execution("qoder_protocol_error")),
+        _ => false,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -276,6 +289,14 @@ impl Session {
                 let request_id = self.request_id(id);
                 self.send(json!({"type":"control_request","request_id":request_id,"request":{"subtype":"interrupt"}})).await
             }
+            Backend::Qoder => {
+                if !self.in_turn {
+                    return Ok(());
+                }
+                let id = self.next_id();
+                let request_id = self.request_id(id);
+                self.send(json!({"type":"control_request","session_id":self.session,"request_id":request_id,"request":{"type":"interrupt","subtype":"interrupt"}})).await
+            }
         }
     }
     /// The next protocol message. With `wire_only`, messages queued while
@@ -301,6 +322,9 @@ impl Session {
                         .await?;
                     if let Ok(message) = serde_json::from_slice::<Value>(&line) {
                         if message.is_object() {
+                            if self.spec.backend == Backend::Qoder && daemon_frame(&message)? {
+                                continue;
+                            }
                             return Ok(message);
                         }
                     }
@@ -378,6 +402,22 @@ impl Session {
             }
         }
     }
+    /// The daemon response for `request_id`; frames that arrive meanwhile are
+    /// queued for the turn.
+    pub async fn response(&mut self, request_id: &str) -> Result<Value, WireError> {
+        loop {
+            let m = self.receive(true).await?;
+            if m["type"].as_str() == Some("control_response")
+                && m["response"]["request_id"].as_str() == Some(request_id)
+            {
+                return Ok(m);
+            }
+            if self.pending.len() >= 64 {
+                return Err(WireError::execution("backend_pending_output_limit"));
+            }
+            self.pending.push_back(m);
+        }
+    }
     pub async fn approve(
         &mut self,
         request: ApprovalRequest,
@@ -407,6 +447,7 @@ impl Session {
         match self.spec.backend {
             Backend::Codex => codex::handshake(self).await,
             Backend::Claude => claude::handshake(self).await,
+            Backend::Qoder => qoder::handshake(self).await,
         }
     }
     /// One turn; returns the final assistant text.
@@ -414,6 +455,7 @@ impl Session {
         match self.spec.backend {
             Backend::Codex => codex::job(self, prompt, schema).await,
             Backend::Claude => claude::job(self, prompt).await,
+            Backend::Qoder => qoder::job(self, prompt).await,
         }
     }
 }

@@ -1,7 +1,7 @@
 //! One owner task per agent handle. Caller cancellation and close requests
 //! cannot strand a locked protocol reader or a turn waiting for approval.
 use crate::{
-    claude, codex,
+    claude, codex, qoder,
     session::{Call, Control, Session},
     Approver, Backend, BoxFuture, Error, Failure, LaunchError, Launcher, Options, Recorder,
     SessionIds, Spec,
@@ -17,8 +17,8 @@ use std::{
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// A structured final answer: Codex gets `schema` as its output schema, Claude
-/// gets `note` appended to the prompt. If `accept` rejects the answer, one
-/// `repair` turn in the same session asks for it again (unless interrupted).
+/// and Qoder get `note` appended to the prompt. If `accept` rejects the answer,
+/// one `repair` turn in the same session asks for it again (unless interrupted).
 #[derive(Clone)]
 pub struct OutputFormat {
     pub schema: Value,
@@ -329,7 +329,9 @@ async fn run_turn(
         cleanup(slot, owner).await?;
     }
     let prompt = match (&turn.output, owner.spec.backend) {
-        (Some(output), Backend::Claude) => format!("{}\n\n{}", turn.prompt, output.note),
+        (Some(output), Backend::Claude | Backend::Qoder) => {
+            format!("{}\n\n{}", turn.prompt, output.note)
+        }
         _ => turn.prompt.clone(),
     };
     let schema = turn.output.as_ref().map(|o| &o.schema);
@@ -355,6 +357,7 @@ async fn run_turn(
             let command = match spec.backend {
                 Backend::Codex => codex::command(spec, &owner.options.disabled_mcp_servers),
                 Backend::Claude => claude::command(spec, &resume, &id, &fork_from),
+                Backend::Qoder => qoder::command(),
             };
             owner
                 .recorder

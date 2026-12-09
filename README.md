@@ -1,10 +1,12 @@
 # fridica-agent
 
-Drive [Claude Code](https://docs.claude.com/en/docs/claude-code) and
-[Codex](https://github.com/openai/codex) agent sessions from Rust.
+Drive [Claude Code](https://docs.claude.com/en/docs/claude-code),
+[Codex](https://github.com/openai/codex) and [Qoder](https://docs.qoder.com/cli)
+agent sessions from Rust.
 
-`fridica-agent` speaks `claude -p --input-format stream-json --output-format stream-json`
-and `codex app-server` (JSON-RPC), and gives both the same interface:
+`fridica-agent` speaks `claude -p --input-format stream-json --output-format stream-json`,
+`codex app-server` (JSON-RPC) and `qoder --sdk` (the Qoder CLI daemon, protocol
+v2), and gives all three the same interface:
 
 - **One handle per session.** An `Agent` starts its backend on the first turn,
   keeps it for later turns, and stops it on failure, idle timeout or `close()`.
@@ -18,13 +20,13 @@ and `codex app-server` (JSON-RPC), and gives both the same interface:
 - **Resume.** A turn can resume a backend session; if the backend no longer has
   it, the turn runs once in a fresh session.
 - **Fork.** A turn can fork a backend session (`fork_from`): the new session
-  starts with a copy of the source's conversation under its own ID (Claude
-  `--resume … --fork-session`, Codex `thread/fork`), and the source is left
+  starts with a copy of the source's conversation under its own ID (Claude and
+  Qoder `--resume … --fork-session`, Codex `thread/fork`), and the source is left
   as it was. A source the backend no longer has fails the turn with
   `fork_source_missing`.
 - **Structured answers.** With an `OutputFormat`, Codex gets your JSON schema
-  and Claude gets a format note; if your `accept` check rejects the answer, one
-  repair turn asks for it again.
+  and Claude and Qoder get a format note; if your `accept` check rejects the
+  answer, one repair turn asks for it again.
 
 It is the backend driver of [Fridica](https://github.com/chengcli/fridica), a
 Slack agent that delegates work to Claude Code and Codex workers on your machines.
@@ -41,7 +43,10 @@ Slack agent that delegates work to Claude Code and Codex workers on your machine
 Policy (`Spec::policy`) maps onto each backend's own sandbox and permission
 modes: `mode` is `read-only`, `write` or `full`; `approvals` is `never`,
 `on-request`, `untrusted` or `auto`. Set `confined` when you already sandbox the
-process yourself.
+process yourself. Qoder exposes no sandbox or network allowlist to the driver,
+so `network` and `confined` do not reach it; its non-default permission modes
+also apply only in a trusted directory, and a fallback to `default` is recorded
+as a `qoder_permission_mode_fallback` notice.
 
 ## Example
 
@@ -132,8 +137,15 @@ and kill the whole group on `terminate`, so tools the agent started stop too.
 
 ## Compatibility
 
-Tested against the Claude Code and Codex CLIs current at each release; both
-protocols change with their CLIs, so pin the CLI versions you deploy.
+Tested against the Claude Code, Codex and Qoder CLIs current at each release;
+all three protocols change with their CLIs, so pin the CLI versions you deploy.
+Qoder runs in daemon mode: the driver starts `qoder --sdk`, authenticates and
+opens one session worker per process, so it needs no SDK environment variables.
+Qoder names its own sessions; a session the daemon no longer has (its transcript
+is gone, or the turn's `cwd` differs) is replaced by one fresh session on
+resume, and fails a fork with `fork_source_missing`. The daemon adds
+`ImageUnderstand`, `mcp_call`, `mcp_get` and `mcp_list` to the tools `--tools`
+allows.
 
 ## License
 
@@ -146,6 +158,8 @@ env_vars, auto_approve }` for stdio servers. The default deserialized list is em
 variable names belong in `env_vars`; the execution target resolves their values.
 Claude uses strict MCP configuration; Codex receives complete server entries.
 The host must disable ambient Codex servers before applying these entries.
+Qoder also uses strict MCP configuration, and its servers start with the `qoder`
+process environment, so `env_vars` values are not passed to them.
 `forbid_mcp` rejects any explicit server before launch. `auto_approve` defaults to
 false. Set it to true only when the host has preauthorized all tools exposed by
 that server: this sets Codex's `default_tools_approval_mode = "approve"` and adds
