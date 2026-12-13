@@ -252,7 +252,13 @@ each worker that needs Jira access.
 cargo install --locked --path . --features jira --bin fridica-agent-jira --bin fridica-agent
 ```
 
-Set `ATLASSIAN_MCP_TOKEN` in the worker environment. For a personal API token, also
+Set `JIRA_API_TOKEN` in the worker environment. If upgrading from 0.7,
+rename your existing `ATLASSIAN_MCP_TOKEN` export to `JIRA_API_TOKEN`.
+The read-only and full bridges use the same credential. The read-only
+bridge filters discovery and rejects write calls before forwarding them.
+The token retains its Jira permissions outside the bridge.
+
+For a personal API token, also
 set `JIRA_EMAIL` to its owner's Atlassian email. For a service account API key,
 leave `JIRA_EMAIL` unset to use Bearer authentication. Enable API token access
 for Rovo MCP in the Atlassian organization and allow HTTPS to

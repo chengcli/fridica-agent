@@ -5,8 +5,8 @@ use std::process::Command;
 fn server_reports_missing_worker_token_and_rejects_credential_arguments() {
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_fridica-agent-jira"))
-            .env("ATLASSIAN_TOKEN", "ignored legacy token")
-            .env_remove("ATLASSIAN_MCP_TOKEN")
+            .env("ATLASSIAN_MCP_TOKEN", "ignored legacy token")
+            .env_remove("JIRA_API_TOKEN")
             .args(args)
             .output()
             .unwrap()
@@ -14,7 +14,7 @@ fn server_reports_missing_worker_token_and_rejects_credential_arguments() {
     let missing = run(&[]);
     assert_eq!(missing.status.code(), Some(1));
     assert!(missing.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("set ATLASSIAN_MCP_TOKEN"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("set JIRA_API_TOKEN"));
 
     let unexpected = run(&["--token", "private-test-value"]);
     assert_eq!(unexpected.status.code(), Some(2));
