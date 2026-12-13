@@ -6,8 +6,9 @@ use rmcp::model::{CallToolRequestParams, CallToolResponse};
 use std::env;
 
 pub const ENDPOINT: &str = "https://mcp.atlassian.com/v2/mcp?tools=all";
-pub const TOKEN_ENV: &str = "ATLASSIAN_MCP_TOKEN";
-pub const READ_TOKEN_ENV: &str = "ATLASSIAN_MCP_READ_TOKEN";
+pub const TOKEN_ENV: &str = "JIRA_API_TOKEN";
+/// Compatibility alias for hosts that select the read-only catalog.
+pub const READ_TOKEN_ENV: &str = TOKEN_ENV;
 pub const EMAIL_ENV: &str = "JIRA_EMAIL";
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
@@ -86,11 +87,11 @@ fn authorization(token: &str, email: &str) -> Result<String> {
     ))
 }
 
-fn worker_authorization(variable: &str) -> Result<String> {
+fn worker_authorization() -> Result<String> {
     // Claude expands an unset forwarded variable to the empty string.
-    let token = env::var_os(variable)
+    let token = env::var_os(TOKEN_ENV)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("set {variable} on this worker"))?
+        .ok_or_else(|| anyhow!("set {TOKEN_ENV} on this worker"))?
         .into_string()
         .map_err(|_| anyhow!("invalid Atlassian API token encoding"))?;
     let email = match env::var(EMAIL_ENV) {
@@ -104,18 +105,14 @@ fn worker_authorization(variable: &str) -> Result<String> {
 /// Serve the discovered Jira project management tools over stdio.
 pub async fn run() -> Result<()> {
     let (bridge, upstream) =
-        remote_mcp::connect(ENDPOINT, worker_authorization(TOKEN_ENV)?, CATALOG).await?;
+        remote_mcp::connect(ENDPOINT, worker_authorization()?, CATALOG).await?;
     remote_mcp::serve(bridge, upstream).await
 }
 
-/// Serve only read operations with the separately provisioned reader credential.
+/// Expose only read operations using the same Jira credential.
 pub async fn run_read_only() -> Result<()> {
-    let (bridge, upstream) = remote_mcp::connect(
-        ENDPOINT,
-        worker_authorization(READ_TOKEN_ENV)?,
-        READ_CATALOG,
-    )
-    .await?;
+    let (bridge, upstream) =
+        remote_mcp::connect(ENDPOINT, worker_authorization()?, READ_CATALOG).await?;
     remote_mcp::serve(bridge, upstream).await
 }
 
@@ -123,18 +120,20 @@ pub async fn run_read_only() -> Result<()> {
 pub async fn probe() -> Result<usize> {
     probe_at(
         ENDPOINT,
-        worker_authorization(TOKEN_ENV)?,
+        worker_authorization()?,
         env::var("JIRA_CLOUD_ID").ok(),
+        CATALOG,
     )
     .await
 }
 
-/// Verify access using the same reader credential as a read-only job.
+/// Verify access through the read-only tool catalog.
 pub async fn probe_read_only() -> Result<usize> {
     probe_at(
         ENDPOINT,
-        worker_authorization(READ_TOKEN_ENV)?,
+        worker_authorization()?,
         env::var("JIRA_CLOUD_ID").ok(),
+        READ_CATALOG,
     )
     .await
 }
@@ -143,8 +142,9 @@ async fn probe_at(
     endpoint: &str,
     authorization: String,
     cloud_id: Option<String>,
+    catalog: Catalog,
 ) -> Result<usize> {
-    let (bridge, upstream) = remote_mcp::connect(endpoint, authorization, CATALOG).await?;
+    let (bridge, upstream) = remote_mcp::connect(endpoint, authorization, catalog).await?;
     let result = check_projects(&bridge, &upstream, cloud_id.as_deref()).await;
     let _ = upstream.cancel().await;
     result

@@ -103,12 +103,18 @@ async fn doctor_checks_the_requested_site_and_reports_remote_errors_privately() 
     let (http, endpoint) = server("Bearer test").await;
     let auth = authorization("test", "").unwrap();
     assert_eq!(
-        probe_at(&endpoint, auth.clone(), Some("site".into()))
+        probe_at(&endpoint, auth.clone(), Some("site".into()), CATALOG)
             .await
             .unwrap(),
         2
     );
-    let error = probe_at(&endpoint, auth, Some("inaccessible".into()))
+    assert_eq!(
+        probe_at(&endpoint, auth.clone(), Some("site".into()), READ_CATALOG)
+            .await
+            .unwrap(),
+        1
+    );
+    let error = probe_at(&endpoint, auth, Some("inaccessible".into()), CATALOG)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("project listing failed"));
@@ -121,7 +127,7 @@ async fn doctor_checks_the_requested_site_and_reports_remote_errors_privately() 
         .map(|request| request.body_json::<Value>().unwrap())
         .filter(|message| message["method"] == "tools/call")
         .collect();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 3);
     assert!(calls
         .iter()
         .all(|message| message["params"]["name"] == "listJiraProjects"));
@@ -143,7 +149,7 @@ async fn cross_product_search_alone_does_not_enable_jira() {
         })
         .mount(&http)
         .await;
-    let error = probe_at(&http.uri(), "Bearer test".into(), None)
+    let error = probe_at(&http.uri(), "Bearer test".into(), None, CATALOG)
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), CATALOG.unavailable);
@@ -153,7 +159,8 @@ async fn cross_product_search_alone_does_not_enable_jira() {
 fn attachment_and_credentials() {
     let spec = jira("fridica-agent-jira");
     assert!(spec.valid() && !spec.auto_approve && spec.args.is_empty());
-    assert_eq!(spec.env_vars, ["ATLASSIAN_MCP_TOKEN", "JIRA_EMAIL"]);
+    assert_eq!(spec.env_vars, ["JIRA_API_TOKEN", "JIRA_EMAIL"]);
+    assert_eq!(READ_TOKEN_ENV, TOKEN_ENV);
     for (token, email) in [("", ""), ("x\ny", ""), ("test", "a:b")] {
         assert!(authorization(token, email).is_err());
     }
