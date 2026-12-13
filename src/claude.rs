@@ -187,6 +187,7 @@ pub(crate) async fn job(s: &mut Session, prompt: &str) -> Result<String, WireErr
                         WireError::execution("claude_job_failed")
                     });
                 }
+                s.meter.current = crate::usage::Usage::claude(&m["usage"]);
                 return Ok(m["result"].as_str().unwrap_or("").into());
             }
             _ => {}

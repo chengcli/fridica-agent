@@ -19,6 +19,7 @@ mod role;
 pub mod scix;
 pub use role::{Appointment, Role};
 mod session;
+pub mod usage;
 
 pub use agent::{Agent, OutputFormat, Reply, Turn};
 use serde::{Deserialize, Serialize};
