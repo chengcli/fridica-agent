@@ -97,6 +97,7 @@ pub(crate) struct Session {
     pub resume: String,
     pub fork_from: String,
     pub turn: String,
+    pub meter: crate::usage::Meter,
     pub in_turn: bool,
     pub interrupted: bool,
     pub initialized: bool,
@@ -201,6 +202,7 @@ impl Session {
             resume,
             fork_from,
             turn: String::new(),
+            meter: Default::default(),
             in_turn: false,
             interrupted: false,
             initialized: false,
@@ -394,7 +396,8 @@ impl Session {
             } else if matches!(
                 m["method"].as_str(),
                 Some("item/completed" | "turn/completed" | "error")
-            ) {
+            ) || (method == "turn/start" && m["method"] == "thread/tokenUsage/updated")
+            {
                 if self.pending.len() >= 64 {
                     return Err(WireError::execution("backend_pending_output_limit"));
                 }
@@ -452,10 +455,13 @@ impl Session {
     }
     /// One turn; returns the final assistant text.
     pub async fn job(&mut self, prompt: &str, schema: Option<&Value>) -> Result<String, WireError> {
-        match self.spec.backend {
+        self.meter.begin();
+        let answer = match self.spec.backend {
             Backend::Codex => codex::job(self, prompt, schema).await,
             Backend::Claude => claude::job(self, prompt).await,
             Backend::Qoder => qoder::job(self, prompt).await,
-        }
+        };
+        self.meter.finish();
+        answer
     }
 }

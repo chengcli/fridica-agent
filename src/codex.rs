@@ -185,6 +185,11 @@ pub(crate) async fn job(
             continue;
         }
         match m["method"].as_str() {
+            Some("thread/tokenUsage/updated")
+                if !s.turn.is_empty() && p["threadId"] == s.session && p["turnId"] == s.turn =>
+            {
+                s.meter.codex(&p["tokenUsage"])
+            }
             Some("item/completed") if p["item"]["type"] == "agentMessage" => {
                 if let Some(text) = p["item"]["text"].as_str() {
                     report = Some(text.to_owned());

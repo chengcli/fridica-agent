@@ -459,3 +459,13 @@ timed out, or its Cargo feature was not built; 2 means invalid command arguments
 JSON has a `checks` array with `service`, `status` (`ok`, `failed`, `timeout`, or
 `not_built`), and a credential-free `message`. Missing features explain how to
 reinstall; failures identify the credential source and endpoint to check.
+
+### Per-request token usage
+
+`Reply::usage` covers a successful request and its output repair, when every
+turn supplied counters. Claude uses the final result's usage. Codex uses
+the first matching token update's last call and subsequent differences in
+thread totals. The initial thread history is excluded. Input includes cache
+creation and excludes cached reads. Output includes reasoning. Missing
+telemetry (including Qoder) yields `None`. No account credentials, extra
+inference calls or transcript scans are needed.

@@ -144,7 +144,7 @@ fn claude(answers: Vec<&'static str>) -> Script {
     let answers = Arc::new(Mutex::new(VecDeque::from(answers)));
     let asked = Arc::new(Mutex::new(false));
     Arc::new(move |m| {
-        let result = |text: &str| json!({"type":"result","session_id":"claude-1","is_error":false,"result":text});
+        let result = |text: &str| json!({"type":"result","session_id":"claude-1","is_error":false,"result":text,"usage":{"input_tokens":10,"output_tokens":3}});
         match m["type"].as_str() {
             Some("user") if !std::mem::replace(&mut *asked.lock().unwrap(), true) => vec![
                 json!({"type":"system","subtype":"init","session_id":"claude-1","permissionMode":"acceptEdits"}),
@@ -182,6 +182,7 @@ async fn claude_turn_asks_for_approval_and_repairs_an_unstructured_answer() {
         .await
         .unwrap();
     assert_eq!(reply.text, "{\"files\":2}");
+    assert_eq!(reply.usage.unwrap().total(), 26);
     assert!(reply.accepted);
     assert_eq!(reply.backend_session_id, "claude-1");
     let requests = approver.1.lock().unwrap().clone();
@@ -495,6 +496,8 @@ fn codex(text: &'static str) -> Script {
             Some("thread/start") => vec![json!({"id":id,"result":{"thread":{"id":"thread-1"}}})],
             Some("turn/start") => vec![
                 json!({"id":id,"result":{"turn":{"id":"turn-1"}}}),
+                json!({"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"old","tokenUsage":{"total":{"inputTokens":500,"outputTokens":2},"last":{"inputTokens":500,"outputTokens":2}}}}),
+                json!({"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":600,"outputTokens":5},"last":{"inputTokens":100,"cachedInputTokens":60,"outputTokens":3}}}}),
                 json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","text":text}}}),
                 json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}),
             ],
@@ -527,6 +530,7 @@ async fn codex_turn_starts_a_thread_and_sends_the_output_schema() {
         .run(turn("Check.", approver, Some(json_answer())))
         .await
         .unwrap();
+    assert_eq!(reply.usage.unwrap().total(), 103);
     assert_eq!(
         (
             reply.text.as_str(),

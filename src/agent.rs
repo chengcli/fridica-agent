@@ -52,6 +52,8 @@ pub struct Reply {
     pub accepted: bool,
     /// The backend session the turn ran in.
     pub backend_session_id: String,
+    /// Usage for this request including format repairs, if reported in full.
+    pub usage: Option<crate::usage::Usage>,
 }
 
 fn failure(kind: Failure, code: &str, session: &str) -> Error {
@@ -387,6 +389,7 @@ async fn run_turn(
         let s = slot.as_mut().unwrap();
         s.call = call(&control);
         s.interrupted = false;
+        s.meter.sum = Some(Default::default());
         s.turn.clear();
         let operation: Result<(String, bool), crate::session::WireError> = async {
             if !s.initialized {
@@ -416,6 +419,7 @@ async fn run_turn(
                 return Ok(Reply {
                     text,
                     accepted,
+                    usage: s.meter.sum,
                     backend_session_id: id,
                 })
             }
