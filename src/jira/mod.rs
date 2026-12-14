@@ -173,5 +173,114 @@ async fn check_projects(
     Ok(bridge.tools.len())
 }
 
+/// The search tool a [`Board`] calls.
+const SEARCH: &str = "searchJiraIssuesUsingJql";
+/// Atlassian returns at most this many issues a page.
+const PAGE: usize = 100;
+
+/// A read-only Jira connection for a program that polls a board itself,
+/// without an agent in between: one search per call, no writes offered.
+pub struct Board {
+    bridge: Bridge,
+    upstream: Upstream,
+}
+
+impl Board {
+    /// Connect with the token alone (a scoped or service-account token), or
+    /// with the token owner's email for a personal token.
+    pub async fn connect(token: &str, email: &str) -> Result<Self> {
+        Self::connect_at(ENDPOINT, authorization(token, email)?).await
+    }
+
+    async fn connect_at(endpoint: &str, authorization: String) -> Result<Self> {
+        let (bridge, upstream) = remote_mcp::connect(endpoint, authorization, READ_CATALOG).await?;
+        if !bridge.tools.iter().any(|tool| tool.name == SEARCH) {
+            let _ = upstream.cancel().await;
+            return Err(anyhow!(
+                "Atlassian did not offer {SEARCH}. Check the token's search:jira:agent-interface scope."
+            ));
+        }
+        Ok(Self { bridge, upstream })
+    }
+
+    /// Up to `limit` issues matching `jql` on the site, each as Atlassian
+    /// returns it (`key`, `fields`), in the query's order. `view` is the
+    /// tool's preset (`compact` when `None`; resolution dates need
+    /// `evidence`). An upstream error never reaches the message.
+    pub async fn search(
+        &self,
+        cloud_id: &str,
+        jql: &str,
+        fields: &[&str],
+        view: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<serde_json::Value>> {
+        use serde_json::{json, Value};
+        ensure!(
+            self.bridge.tools.iter().any(|tool| tool.name == SEARCH),
+            "Jira search is not available"
+        );
+        let mut issues: Vec<Value> = Vec::new();
+        let mut token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
+        // One page more than the limit needs, so a short page cannot loop.
+        for _ in 0..limit.div_ceil(PAGE) + 1 {
+            if issues.len() >= limit {
+                break;
+            }
+            let mut args = serde_json::Map::new();
+            args.insert("cloudId".into(), cloud_id.into());
+            args.insert("jql".into(), jql.into());
+            args.insert("fields".into(), json!(fields));
+            args.insert("maxResults".into(), json!((limit - issues.len()).min(PAGE)));
+            if let Some(view) = view {
+                args.insert("view".into(), view.into());
+            }
+            if let Some(token) = &token {
+                args.insert("nextPageToken".into(), token.as_str().into());
+            }
+            let request = CallToolRequestParams::new(SEARCH).with_arguments(args);
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(60),
+                self.upstream.call_tool_once(request),
+            )
+            .await
+            .map_err(|_| anyhow!("Jira search timed out"))?;
+            let Ok(CallToolResponse::Complete(result)) = response else {
+                return Err(anyhow!("Jira search failed"));
+            };
+            ensure!(result.is_error != Some(true), "Jira search was refused");
+            let page = serde_json::to_value(&result)
+                .ok()
+                .and_then(|v| {
+                    let text = v["content"]
+                        .as_array()?
+                        .iter()
+                        .find_map(|c| c["text"].as_str())?;
+                    serde_json::from_str::<Value>(text).ok()
+                })
+                .ok_or_else(|| anyhow!("Jira search returned an unreadable page"))?;
+            let data = &page["data"];
+            let rows = data["issues"]
+                .as_array()
+                .ok_or_else(|| anyhow!("Jira search returned an unreadable page"))?;
+            issues.extend(rows.iter().take(limit - issues.len()).cloned());
+            token = data["nextPageToken"].as_str().map(str::to_owned);
+            match &token {
+                Some(next) if data["isLast"] != true && !rows.is_empty() => {
+                    ensure!(seen.insert(next.clone()), "Jira search repeated a page");
+                }
+                _ => break,
+            }
+        }
+        Ok(issues)
+    }
+
+    /// End the session. Dropping the board also ends it, less promptly.
+    pub async fn close(self) {
+        let _ = self.upstream.cancel().await;
+    }
+}
+
 #[cfg(test)]
 mod tests;

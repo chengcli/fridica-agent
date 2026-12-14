@@ -36,6 +36,33 @@ fn catalog(request: &Request) -> ResponseTemplate {
                     );
                     json!({"content":[{"type":"text","text":"Updated PM-12"}]})
                 }
+                "searchJiraIssuesUsingJql" if args["jql"] == "refused" => {
+                    json!({"isError":true,"content":[{"type":"text","text":"private upstream detail"}]})
+                }
+                "searchJiraIssuesUsingJql" => {
+                    assert_eq!(args["cloudId"], "site");
+                    assert_eq!(args["fields"], json!(["status", "updated"]));
+                    let issue = |n: u32| json!({"key":format!("PM-{n}"),"fields":{"updated":"2026-12-13T16:14-0500"}});
+                    let data = match (
+                        args["nextPageToken"].as_str(),
+                        args["jql"].as_str().unwrap(),
+                    ) {
+                        (_, "loop") => {
+                            json!({"issues":[issue(1)],"nextPageToken":"same","isLast":false})
+                        }
+                        (None, _) => {
+                            assert_eq!(args["maxResults"], 3);
+                            assert_eq!(args["view"], "evidence");
+                            json!({"issues":[issue(1), issue(2)],"nextPageToken":"p2","isLast":false})
+                        }
+                        (Some("p2"), _) => {
+                            assert_eq!(args["maxResults"], 1);
+                            json!({"issues":[issue(3), issue(4)],"isLast":true})
+                        }
+                        other => panic!("unexpected page {other:?}"),
+                    };
+                    json!({"content":[{"type":"text","text":json!({"data":data}).to_string()}]})
+                }
                 other => panic!("unexpected tool {other}"),
             }
         }
@@ -191,4 +218,77 @@ async fn reader_rejects_a_direct_write_call_before_forwarding() {
     client.cancel().await.unwrap();
     task.await.unwrap();
     upstream.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn board_search_pages_up_to_the_limit_and_hides_upstream_errors() {
+    let http = board_server(&[
+        "listJiraProjects",
+        "searchJiraIssuesUsingJql",
+        "editJiraIssue",
+    ])
+    .await;
+    let board = Board::connect_at(&http.uri(), "Bearer reader".into())
+        .await
+        .unwrap();
+    // The read-only catalog keeps the write tool out.
+    assert_eq!(board.bridge.tools.len(), 2);
+    let issues = board
+        .search(
+            "site",
+            "sprint = 7",
+            &["status", "updated"],
+            Some("evidence"),
+            3,
+        )
+        .await
+        .unwrap();
+    let keys: Vec<_> = issues.iter().map(|i| i["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["PM-1", "PM-2", "PM-3"]);
+    let refused = board
+        .search("site", "refused", &["status", "updated"], None, 3)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(refused, "Jira search was refused");
+    let looped = board
+        .search("site", "loop", &["status", "updated"], None, 300)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(looped, "Jira search repeated a page");
+    board.close().await;
+}
+
+/// A site offering exactly `tools`; calls go to the shared catalog.
+async fn board_server(tools: &'static [&'static str]) -> MockServer {
+    let http = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(header("Authorization", "Bearer reader"))
+        .respond_with(move |request: &Request| {
+            let message: Value = request.body_json().unwrap();
+            if message["method"] != "tools/list" {
+                return catalog(request);
+            }
+            let tools: Vec<_> = tools
+                .iter()
+                .map(|name| json!({"name":name,"inputSchema":{"type":"object"}}))
+                .collect();
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"jsonrpc":"2.0","id":message["id"],"result":{"tools":tools}}))
+        })
+        .mount(&http)
+        .await;
+    http
+}
+
+#[tokio::test]
+async fn board_needs_the_search_tool() {
+    let http = board_server(&["listJiraProjects"]).await;
+    let error = Board::connect_at(&http.uri(), "Bearer reader".into())
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("search:jira:agent-interface"), "{error}");
 }
