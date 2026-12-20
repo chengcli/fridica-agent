@@ -285,6 +285,30 @@ To check a worker, set `JIRA_CLOUD_ID` to the intended site ID and run
 `listJiraProjects` on that site. It reports a failure if Atlassian offers no
 supported tools or rejects project listing.
 
+For read-only polling, `fridica_agent::jira::Board::search_with_coverage`
+returns the ordered issues and their pagination coverage. A missing issue can
+support a decision only after `Coverage::Complete` and validation of the
+required fields and query scope. Retry `Truncated` and `Uncertain` reads or
+split the query. A complete search covers only issues visible to the account,
+and results can change between pages. The original `Board::search` returns
+just the rows for callers that need a sample.
+
+For a host with a durable write journal, `jira::transition_once` offers one
+explicit [Jira transition](https://developer.atlassian.com/cloud/rovo-mcp/guides/supported-tools/)
+without changing the read-only board or catalog. Before calling, verify the
+actor, site, issue revision and currently available transition, and reserve
+the intent atomically. Supply the cloud UUID or Jira Cloud HTTPS origin,
+numeric issue ID and numeric workflow transition ID. The adapter accepts only
+the discovered `cloudId`, `issueIdOrKey`, `transition.id` shape. It sends no
+comments or additional fields.
+
+`NotSent` means the adapter stopped before the mutating tool call.
+`NeedsReadback` means the response identified the issue and included status
+data. An unexpected result, tool error or timeout after dispatch is
+`Unknown`. Treat a crash or cancellation in flight as unknown too. Verify
+the result with a separate read. Keep unresolved attempts for reconciliation
+and avoid automatic resubmission. The caller owns deduplication across calls.
+
 ## Native Overleaf collaboration (development)
 
 The `overleaf` feature re-exports Rust Interleaf's `login` and `NativeSession`.
