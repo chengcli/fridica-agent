@@ -3,7 +3,10 @@ use crate::remote_mcp::{self, Bridge, Catalog, Upstream};
 use anyhow::{anyhow, ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rmcp::model::{CallToolRequestParams, CallToolResponse};
-use std::env;
+use std::{collections::HashSet, env};
+
+mod transition;
+pub use transition::{transition_once, Transition, TransitionOutcome};
 
 pub const ENDPOINT: &str = "https://mcp.atlassian.com/v2/mcp?tools=all";
 pub const TOKEN_ENV: &str = "JIRA_API_TOKEN";
@@ -178,6 +181,37 @@ const SEARCH: &str = "searchJiraIssuesUsingJql";
 /// Atlassian returns at most this many issues a page.
 const PAGE: usize = 100;
 
+/// Pagination evidence for the issues visible to the connected account.
+/// No collection of pages guarantees an atomic snapshot of Jira.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Coverage {
+    /// Explicit last page, with no dropped rows or contradictory metadata.
+    Complete,
+    /// The issue limit or bounded page budget cut the search short.
+    Truncated,
+    /// The reply lacked reliable pagination evidence or repeated an issue.
+    Uncertain,
+}
+
+/// Rows in query order, including any partial prefix.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchResult {
+    pub issues: Vec<serde_json::Value>,
+    pub coverage: Coverage,
+}
+
+// A moving page boundary can repeat one issue while skipping another.
+fn distinct_issues(issues: &[serde_json::Value]) -> bool {
+    let mut keys = HashSet::new();
+    let mut ids = HashSet::new();
+    issues.iter().all(|issue| {
+        issue["key"]
+            .as_str()
+            .is_some_and(|key| !key.trim().is_empty() && keys.insert(key))
+            && issue["id"].as_str().is_none_or(|id| ids.insert(id))
+    })
+}
+
 /// A read-only Jira connection for a program that polls a board itself,
 /// without an agent in between: one search per call, no writes offered.
 pub struct Board {
@@ -207,6 +241,7 @@ impl Board {
     /// returns it (`key`, `fields`), in the query's order. `view` is the
     /// tool's preset (`compact` when `None`; resolution dates need
     /// `evidence`). An upstream error never reaches the message.
+    /// Use [`Self::search_with_coverage`] for decisions that depend on absence.
     pub async fn search(
         &self,
         cloud_id: &str,
@@ -215,6 +250,23 @@ impl Board {
         view: Option<&str>,
         limit: usize,
     ) -> Result<Vec<serde_json::Value>> {
+        Ok(self
+            .search_with_coverage(cloud_id, jql, fields, view, limit)
+            .await?
+            .issues)
+    }
+
+    /// Like [`Self::search`], with pagination coverage. Only a complete result
+    /// can support an absence check. Callers must still validate required
+    /// fields and the account's visibility for their query.
+    pub async fn search_with_coverage(
+        &self,
+        cloud_id: &str,
+        jql: &str,
+        fields: &[&str],
+        view: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchResult> {
         use serde_json::{json, Value};
         ensure!(
             self.bridge.tools.iter().any(|tool| tool.name == SEARCH),
@@ -222,7 +274,9 @@ impl Board {
         );
         let mut issues: Vec<Value> = Vec::new();
         let mut token: Option<String> = None;
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
+        let mut coverage = Coverage::Truncated;
+        let mut expected_total = None;
         // One page more than the limit needs, so a short page cannot loop.
         for _ in 0..limit.div_ceil(PAGE) + 1 {
             if issues.len() >= limit {
@@ -264,16 +318,43 @@ impl Board {
             let rows = data["issues"]
                 .as_array()
                 .ok_or_else(|| anyhow!("Jira search returned an unreadable page"))?;
-            issues.extend(rows.iter().take(limit - issues.len()).cloned());
-            token = data["nextPageToken"].as_str().map(str::to_owned);
-            match &token {
-                Some(next) if data["isLast"] != true && !rows.is_empty() => {
-                    ensure!(seen.insert(next.clone()), "Jira search repeated a page");
-                }
-                _ => break,
+            let remaining = limit - issues.len();
+            issues.extend(rows.iter().take(remaining).cloned());
+            if rows.len() > remaining {
+                // Even an explicit last page can overrun maxResults.
+                break;
             }
+            if !data["total"].is_null() {
+                let total = data["total"].as_u64();
+                if total.is_none() || (expected_total.is_some() && expected_total != total) {
+                    coverage = Coverage::Uncertain;
+                    break;
+                }
+                expected_total = total;
+            }
+            if data["isLast"] == true {
+                coverage = if data["nextPageToken"].is_null()
+                    && expected_total.is_none_or(|n| n == issues.len() as u64)
+                    && distinct_issues(&issues)
+                {
+                    Coverage::Complete
+                } else {
+                    Coverage::Uncertain
+                };
+                break;
+            }
+            let next = data["nextPageToken"].as_str().unwrap_or_default();
+            if next.trim().is_empty()
+                || rows.is_empty()
+                || !(data["isLast"].is_null() || data["isLast"] == false)
+            {
+                coverage = Coverage::Uncertain;
+                break;
+            }
+            ensure!(seen.insert(next.to_owned()), "Jira search repeated a page");
+            token = Some(next.to_owned());
         }
-        Ok(issues)
+        Ok(SearchResult { issues, coverage })
     }
 
     /// End the session. Dropping the board also ends it, less promptly.
