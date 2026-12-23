@@ -83,6 +83,13 @@ async fn tools_reach_the_ads_api_through_mcp() {
         .instructions
         .as_deref()
         .unwrap()
+        .contains("zotero_search_items"));
+    assert!(local
+        .peer_info()
+        .unwrap()
+        .instructions
+        .as_deref()
+        .unwrap()
         .contains("ADS syntax"));
 
     let (error, text) = call(&local, "search", json!({"query": "title:\"DART\""})).await;

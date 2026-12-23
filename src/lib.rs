@@ -20,6 +20,8 @@ pub mod scix;
 pub use role::{Appointment, Role};
 mod session;
 pub mod usage;
+#[cfg(feature = "zotero")]
+pub mod zotero;
 
 pub use agent::{Agent, OutputFormat, Reply, Turn};
 use serde::{Deserialize, Serialize};

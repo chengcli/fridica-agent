@@ -183,6 +183,52 @@ requests), comments, branches, file changes, and local Git context using octocra
 and gitoxide. See [GitHub module details](src/github/README.md) for authentication,
 write semantics, and tests. Fridica packages this as `fridica github-mcp`.
 
+## Literature research with a local Zotero library
+
+SciX and alphaXiv instruct the agent to search Zotero first when its tools are
+available, prioritize relevant local papers, then look for new work externally.
+The agent merges matches by DOI or bibliographic metadata and saves new
+publications through separate tool calls subject to host approval. Search
+calls themselves have no library write side effects.
+
+If the worker already exposes `zotero-mcp`, the agent can use its native tools.
+For a narrower set of tools, install `zotero-mcp` on the worker's PATH
+(tested with `zotero-mcp-server` 0.18.0) and build the optional bridge with
+your chosen literature providers.
+
+```sh
+cargo install --locked --path . --features zotero,scix,alphaxiv --bins
+```
+
+Attach it alongside the remote search servers on workers allowed to access the
+library. Like other MCP servers, the bridge is opt-in.
+
+```rust
+#[cfg(feature = "zotero")]
+fn enable_zotero(spec: &mut fridica_agent::Spec) {
+    let mut server = fridica_agent::zotero::zotero("fridica-agent-zotero");
+    if spec.policy.mode == "read-only" {
+        server.args.push("--read-only".into());
+    }
+    spec.mcp_servers.push(server);
+}
+```
+
+The bridge starts `zotero-mcp serve` in local mode and checks access by reading
+collections. An absent server or inaccessible library yields an empty tool list
+so external research can continue. A connected library enables search, metadata
+and full-text retrieval where supported. Configure write access separately in
+Zotero. The bridge never requests credentials or opens an authorization dialog.
+
+When the server reports local or hybrid write access, `zotero_add_publication`
+checks one publisher DOI against `api.crossref.org`. It accepts dated journal
+and proceedings articles, books, monographs and book chapters. It skips
+arXiv, preprints, unverified records and works without a supported DOI.
+Zotero handles duplicate detection with `if_exists=skip` and imports metadata
+without attachments. Allow network access for Crossref and any publisher or
+Zotero endpoints used by the worker's import configuration. These checks apply
+to the bridge. Direct native tools follow their own permissions and behavior.
+
 ## Literature research with alphaXiv
 
 Version 0.4.3 renames the `search` feature/module to `alphaxiv` and the

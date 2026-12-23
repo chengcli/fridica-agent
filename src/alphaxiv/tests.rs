@@ -50,6 +50,11 @@ async fn http_discovery_pagination_sse_and_write_filtering_work_through_mcp() {
         .get_info()
         .instructions
         .unwrap()
+        .contains("zotero_search_items"));
+    assert!(bridge
+        .get_info()
+        .instructions
+        .unwrap()
         .contains("fullText=true"));
     let (a, b) = tokio::io::duplex(65536);
     let task = tokio::spawn(async move { bridge.serve(a).await.unwrap().waiting().await.unwrap() });

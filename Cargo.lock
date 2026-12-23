@@ -619,6 +619,7 @@ version = "0.8.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "chrono",
  "gix",
  "interleaf",
  "octocrab",

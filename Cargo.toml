@@ -13,6 +13,7 @@ categories = ["api-bindings", "asynchronous", "development-tools"]
 [features]
 default = []
 overleaf = ["dep:anyhow", "dep:interleaf", "dep:reqwest"]
+zotero = ["dep:anyhow", "dep:rmcp", "dep:reqwest", "dep:chrono", "tokio/io-std", "tokio/process"]
 scix = ["dep:anyhow", "dep:rmcp", "dep:reqwest", "tokio/io-std"]
 jira = ["dep:anyhow", "dep:rmcp", "dep:reqwest", "dep:base64", "tokio/io-std"]
 alphaxiv = ["dep:anyhow", "dep:rmcp", "dep:reqwest", "tokio/io-std"]
@@ -42,7 +43,13 @@ name = "fridica-agent-overleaf"
 path = "src/bin/overleaf.rs"
 required-features = ["overleaf"]
 
+[[bin]]
+name = "fridica-agent-zotero"
+path = "src/bin/zotero.rs"
+required-features = ["zotero"]
+
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 rmcp = { version = "3.10", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"], optional = true }
 anyhow = { version = "1", optional = true }
