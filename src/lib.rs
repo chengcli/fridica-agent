@@ -12,8 +12,8 @@ pub mod jira;
 #[cfg(feature = "overleaf")]
 pub mod overleaf;
 pub mod qoder;
-#[cfg(any(feature = "jira", feature = "alphaxiv"))]
-mod remote_mcp;
+#[cfg(feature = "jira")]
+use hosted_mcp_bridge as remote_mcp;
 mod role;
 #[cfg(feature = "scix")]
 pub mod scix;

@@ -183,6 +183,16 @@ requests), comments, branches, file changes, and local Git context using octocra
 and gitoxide. See [GitHub module details](src/github/README.md) for authentication,
 write semantics, and tests. Fridica packages this as `fridica github-mcp`.
 
+## Literature provider dependencies
+
+The `alphaxiv` and `scix` features delegate to the Rust library
+`fridica-scholar`. The agent keeps the same registration functions, executables,
+worker credentials, probes and approval policy. No Python or database is required.
+Jira uses the independent `hosted-mcp-bridge` transport. Cargo fetches both
+crates from a pinned [Scholar revision](https://github.com/chengcli/fridica-scholar).
+Before releasing this crate to crates.io, publish the pinned versions of
+`hosted-mcp-bridge` and `fridica-scholar` in that order.
+
 ## Literature research with a local Zotero library
 
 SciX and alphaXiv instruct the agent to search Zotero first when its tools are

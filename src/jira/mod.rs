@@ -16,6 +16,7 @@ pub const EMAIL_ENV: &str = "JIRA_EMAIL";
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
 const CATALOG: Catalog = Catalog {
+    version: env!("CARGO_PKG_VERSION"),
     name: "fridica-agent-jira",
     instructions: INSTRUCTIONS,
     allowed: &[

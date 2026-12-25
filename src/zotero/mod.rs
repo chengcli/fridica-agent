@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::{process::Stdio, time::Duration};
 use tokio::{process::Command, time::timeout};
 
-pub const INSTRUCTIONS: &str = include_str!("../literature.txt");
+pub use fridica_scholar::LITERATURE_INSTRUCTIONS as INSTRUCTIONS;
 const CROSSREF: &str = "https://api.crossref.org/works/";
 const ADD: &str = "zotero_add_publication";
 const READ: &[&str] = &[
