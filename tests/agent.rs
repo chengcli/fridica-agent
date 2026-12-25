@@ -894,6 +894,85 @@ async fn usage_limits_are_rate_limited_failures() {
     }
 }
 
+#[cfg(feature = "scholar")]
+#[test]
+fn scholar_metadata_is_read_only_and_optional_tools_follow_worker_policy() {
+    use fridica_agent::scholar::{scholar, Options};
+
+    let mut policy = spec(Backend::Codex).policy;
+    let command = "/opt/bin/fridica-scholar-mcp";
+    let server = scholar(command, &policy, Options::default());
+    assert_eq!(server.name, "scholar");
+    assert_eq!(server.command, command);
+    assert_eq!(server.env_vars, ["SCHOLAR_URL", "SCHOLAR_AGENT_TOKEN"]);
+    assert!(server.args.is_empty());
+    assert!(!server.auto_approve);
+
+    let mut options = Options {
+        allow_suggestions: true,
+        semantic: false,
+    };
+    let proposals = scholar(command, &policy, options);
+    assert_eq!(proposals.env_vars, server.env_vars);
+    assert_eq!(proposals.args, ["--allow-suggestions"]);
+
+    options.semantic = true;
+    for mode in ["write", "full", "read-only", "unknown"] {
+        policy.mode = mode.into();
+        let server = scholar(command, &policy, options);
+        assert!(!server.auto_approve);
+        assert_eq!(
+            server.env_vars,
+            [
+                "SCHOLAR_URL",
+                "SCHOLAR_AGENT_TOKEN",
+                "SCHOLAR_CONTENT_TOKEN"
+            ]
+        );
+        if matches!(mode, "write" | "full") {
+            assert_eq!(server.args, ["--allow-suggestions", "--semantic"]);
+        } else {
+            assert_eq!(server.args, ["--semantic"]);
+        }
+    }
+}
+
+#[cfg(feature = "scholar")]
+#[test]
+fn scholar_semantic_search_does_not_enable_proposals_on_writable_workers() {
+    use fridica_agent::scholar::{scholar, Options};
+
+    let mut s = spec(Backend::Codex);
+    let options = Options {
+        semantic: true,
+        ..Options::default()
+    };
+    s.mcp_servers
+        .push(scholar("fridica-scholar-mcp", &s.policy, options));
+
+    let words = codex::command(&s, &[]);
+    let server = words
+        .iter()
+        .find(|w| w.starts_with("mcp_servers.scholar={"))
+        .unwrap();
+    assert!(server.contains(r#"args=["--semantic"]"#));
+    assert!(server
+        .contains(r#"env_vars=["SCHOLAR_URL","SCHOLAR_AGENT_TOKEN","SCHOLAR_CONTENT_TOKEN"]"#));
+    assert!(!server.contains("default_tools_approval_mode"));
+
+    for words in [
+        claude::command(&s, "", "session", ""),
+        qoder::worker_args(&s, "", ""),
+    ] {
+        let index = words.iter().position(|w| w == "--mcp-config").unwrap();
+        let config: Value = serde_json::from_str(&words[index + 1]).unwrap();
+        let server = &config["mcpServers"]["scholar"];
+        assert_eq!(server["command"], "fridica-scholar-mcp");
+        assert_eq!(server["args"], json!(["--semantic"]));
+        assert!(!words.iter().any(|w| w.contains("mcp__scholar__*")));
+    }
+}
+
 #[test]
 fn explicit_mcp_definitions_replace_ambient_entries_without_reading_secrets() {
     let mut s = spec(Backend::Codex);

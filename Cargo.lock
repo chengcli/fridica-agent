@@ -619,7 +619,10 @@ version = "0.8.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "chrono",
+ "fridica-scholar",
  "gix",
+ "hosted-mcp-bridge",
  "interleaf",
  "octocrab",
  "percent-encoding",
@@ -630,6 +633,20 @@ dependencies = [
  "tempfile",
  "tokio",
  "wiremock",
+]
+
+[[package]]
+name = "fridica-scholar"
+version = "0.6.0"
+source = "git+https://github.com/chengcli/fridica-scholar.git?rev=8211059341a4e277a03d8cd0be20beaa8e0464b9#8211059341a4e277a03d8cd0be20beaa8e0464b9"
+dependencies = [
+ "anyhow",
+ "hosted-mcp-bridge",
+ "reqwest",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1493,6 +1510,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest 0.10.7",
+]
+
+[[package]]
+name = "hosted-mcp-bridge"
+version = "0.1.0"
+source = "git+https://github.com/chengcli/fridica-scholar.git?rev=8211059341a4e277a03d8cd0be20beaa8e0464b9#8211059341a4e277a03d8cd0be20beaa8e0464b9"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "rmcp",
+ "tokio",
 ]
 
 [[package]]

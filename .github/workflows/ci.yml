@@ -18,4 +18,21 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked --all-features
-      - run: cargo publish --dry-run --locked --all-features
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify the packaged agent against the pinned Scholar crates
+        run: |
+          # Cargo strips Git sources when packaging. Use the same pins for
+          # dry runs until both dependencies are released on crates.io.
+          python - <<'PY' > "$RUNNER_TEMP/scholar.toml"
+          import json, tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              deps = tomllib.load(manifest)["dependencies"]
+          for name in ("fridica-scholar", "hosted-mcp-bridge"):
+              if "git" in deps[name]:
+                  print(f"[patch.crates-io.{name}]")
+                  for key in ("git", "rev"):
+                      print(f"{key} = {json.dumps(deps[name][key])}")
+          PY
+          cargo publish --dry-run --locked --all-features --config "$RUNNER_TEMP/scholar.toml"
