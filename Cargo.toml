@@ -1,6 +1,6 @@
 [package]
 name = "fridica-agent"
-version = "0.8.2"
+version = "0.9.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Drive Claude Code, Codex and Qoder sessions: approvals, interrupts, resume and structured results"
@@ -50,8 +50,8 @@ path = "src/bin/zotero.rs"
 required-features = ["zotero"]
 
 [dependencies]
-fridica-scholar = { version = "0.6.0", git = "https://github.com/chengcli/fridica-scholar.git", rev = "8211059341a4e277a03d8cd0be20beaa8e0464b9", default-features = false, optional = true }
-hosted-mcp-bridge = { version = "0.1.0", git = "https://github.com/chengcli/fridica-scholar.git", rev = "8211059341a4e277a03d8cd0be20beaa8e0464b9", optional = true }
+fridica-scholar = { version = "0.8.0", default-features = false, optional = true }
+hosted-mcp-bridge = { version = "0.1.0", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 rmcp = { version = "3.10", default-features = false, features = ["client", "server", "transport-io", "transport-streamable-http-client-reqwest"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"], optional = true }

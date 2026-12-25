@@ -188,18 +188,22 @@ write semantics, and tests. Fridica packages this as `fridica github-mcp`.
 The `alphaxiv` and `scix` features delegate to the Rust library
 `fridica-scholar`. The agent keeps the same registration functions, executables,
 worker credentials, probes and approval policy. No Python or database is required.
-Jira uses the independent `hosted-mcp-bridge` transport. Cargo fetches both
-crates from a pinned [Scholar revision](https://github.com/chengcli/fridica-scholar).
-Before releasing this crate to crates.io, publish the pinned versions of
-`hosted-mcp-bridge` and `fridica-scholar` in that order.
+Jira uses the independent `hosted-mcp-bridge` transport. Both crates are
+available on crates.io. Cargo verifies the packaged agent against the
+published dependencies in CI.
 
 ## Shared Scholar library
 
-Enable the `scholar` feature and install the P3 version of
-[Scholar](https://github.com/chengcli/fridica-scholar) with its Python
-`agent` extra on the execution target. Set `SCHOLAR_URL` and
-`SCHOLAR_AGENT_TOKEN` there. Keep curator and database credentials off the
-worker. The target runs Scholar's `fridica-scholar-mcp` command over stdio.
+Enable the `scholar` feature and install the [Scholar MCP server](https://github.com/chengcli/fridica-scholar/blob/v0.8.0/docs/agent.md)
+on the execution target.
+
+```sh
+python -m pip install 'fridica-scholar[agent]==0.8.0'
+```
+
+Set `SCHOLAR_URL` and `SCHOLAR_AGENT_TOKEN` on the target. Keep curator and
+database credentials off the worker. The target runs Scholar's
+`fridica-scholar-mcp` command over stdio.
 
 ```rust
 #[cfg(feature = "scholar")]
