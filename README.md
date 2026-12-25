@@ -193,6 +193,57 @@ crates from a pinned [Scholar revision](https://github.com/chengcli/fridica-scho
 Before releasing this crate to crates.io, publish the pinned versions of
 `hosted-mcp-bridge` and `fridica-scholar` in that order.
 
+## Shared Scholar library
+
+Enable the `scholar` feature and install the P3 version of
+[Scholar](https://github.com/chengcli/fridica-scholar) with its Python
+`agent` extra on the execution target. Set `SCHOLAR_URL` and
+`SCHOLAR_AGENT_TOKEN` there. Keep curator and database credentials off the
+worker. The target runs Scholar's `fridica-scholar-mcp` command over stdio.
+
+```rust
+#[cfg(feature = "scholar")]
+fn enable_scholar(spec: &mut fridica_agent::Spec) {
+    use fridica_agent::scholar::{scholar, Options};
+    spec.mcp_servers.push(scholar(
+        "fridica-scholar-mcp",
+        &spec.policy,
+        Options::default(),
+    ));
+}
+```
+
+The default tools search papers and author profiles, trace confirmed work
+and inspect suggestions and evidence. With `allow_suggestions: true`, workers
+in `write` or `full` mode can propose authorships for a curator to review.
+Read-only mode hides this tool. The agent token still permits proposals
+directly through the HTTP API. Isolate the token from untrusted shell
+commands. Rebuild the server entry when changing the worker policy.
+
+For article search, set `semantic: true` and supply a library-scoped
+`SCHOLAR_CONTENT_TOKEN`. Without a local encoder, Scholar returns exact and
+lexical matches with `encoder_unavailable`. To enable hybrid retrieval, the
+host can configure a reviewed checkpoint on the target. Install Scholar's
+`worker` extra there and choose the same encoder as the library index.
+
+```rust
+#[cfg(feature = "scholar")]
+fn enable_hybrid_search(spec: &mut fridica_agent::Spec) {
+    use fridica_agent::scholar::{scholar, Options};
+    let mut server = scholar(
+        "fridica-scholar-mcp",
+        &spec.policy,
+        Options { semantic: true, ..Options::default() },
+    );
+    server.args.extend(["--model", "/opt/models/encoder", "--device", "cuda"].map(String::from));
+    spec.mcp_servers.push(server);
+}
+```
+
+The host can also set `--revision`, `--dimensions` and `--reranker` in
+`server.args`. Keep model paths and options under host control. Neither
+helper example preapproves any tool calls.
+
 ## Literature research with a local Zotero library
 
 SciX and alphaXiv instruct the agent to search Zotero first when its tools are

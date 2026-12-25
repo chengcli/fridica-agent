@@ -637,8 +637,8 @@ dependencies = [
 
 [[package]]
 name = "fridica-scholar"
-version = "0.2.0"
-source = "git+https://github.com/chengcli/fridica-scholar.git?rev=eb9c770849a8fb782b7985ccfe54920b245087a9#eb9c770849a8fb782b7985ccfe54920b245087a9"
+version = "0.6.0"
+source = "git+https://github.com/chengcli/fridica-scholar.git?rev=8211059341a4e277a03d8cd0be20beaa8e0464b9#8211059341a4e277a03d8cd0be20beaa8e0464b9"
 dependencies = [
  "anyhow",
  "hosted-mcp-bridge",
@@ -1515,7 +1515,7 @@ dependencies = [
 [[package]]
 name = "hosted-mcp-bridge"
 version = "0.1.0"
-source = "git+https://github.com/chengcli/fridica-scholar.git?rev=eb9c770849a8fb782b7985ccfe54920b245087a9#eb9c770849a8fb782b7985ccfe54920b245087a9"
+source = "git+https://github.com/chengcli/fridica-scholar.git?rev=8211059341a4e277a03d8cd0be20beaa8e0464b9#8211059341a4e277a03d8cd0be20beaa8e0464b9"
 dependencies = [
  "anyhow",
  "reqwest",

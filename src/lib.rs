@@ -15,6 +15,8 @@ pub mod qoder;
 #[cfg(feature = "jira")]
 use hosted_mcp_bridge as remote_mcp;
 mod role;
+#[cfg(feature = "scholar")]
+pub mod scholar;
 #[cfg(feature = "scix")]
 pub mod scix;
 pub use role::{Appointment, Role};
